@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { useLocation } from "react-router-dom";
 import { Check, CheckSquare, Copy, Eye, EyeOff, FileText, Flame, LayoutGrid, Link2, List, MapPin, MessageCircle, Plus, Receipt, Search, Snowflake, Trash2, X, Zap } from "lucide-react";
 import { toast } from "react-hot-toast";
 import { OpportunityDetailsPanel } from "../components/OpportunityDetailsPanel";
@@ -156,7 +157,9 @@ const CRM: React.FC = () => {
   const [showOnlyHot, setShowOnlyHot] = useState(false);
   const [viewMode, setViewMode] = useState<"board" | "list">("board");
   const [isFormOpen, setIsFormOpen] = useState(false);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  // Outras abas (ex.: Faturas do site) abrem uma oportunidade direto, via state do router (fora da URL).
+  const openId = (useLocation().state as { openId?: string } | null)?.openId ?? null;
+  const [selectedId, setSelectedId] = useState<string | null>(openId);
   const [draggedOpp, setDraggedOpp] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState<string | null>(null);
   const [lossModal, setLossModal] = useState<string | null>(null);

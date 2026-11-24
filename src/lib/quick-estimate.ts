@@ -11,6 +11,7 @@ const MODULE_AREA_M2 = 2.7;
 
 export interface QuickParams {
   bill: number; // R$ por mês
+  consumption?: number; // kWh/mês lido da fatura; quando vem, substitui a estimativa pelo valor
   connectionType?: ConnectionType;
   tariff?: number;
   sunHours?: number;
@@ -19,11 +20,13 @@ export interface QuickParams {
 }
 
 export function quickEstimate(p: QuickParams) {
-  const tariff = effectiveTariff(p.tariff);
-  const sunHours = p.sunHours || DEFAULT_INPUTS.sunHours;
   const lighting = p.publicLighting ?? DEFAULT_INPUTS.publicLighting;
+  // Com consumo e valor da conta reais (sem tarifa), a tarifa média é a da própria conta, sem a iluminação pública.
+  const ownTariff = p.tariff == null && p.consumption && p.bill > lighting ? (p.bill - lighting) / p.consumption : undefined;
+  const tariff = effectiveTariff(p.tariff ?? ownTariff);
+  const sunHours = p.sunHours || DEFAULT_INPUTS.sunHours;
   const connectionType = p.connectionType ?? "bi";
-  const consumption = Math.max(0, Math.round((Math.max(0, p.bill) - lighting) / tariff));
+  const consumption = Math.max(0, Math.round(p.consumption ?? (Math.max(0, p.bill) - lighting) / tariff));
   const kwpNeeded = consumption / (sunHours * 30 * DEFAULT_INPUTS.performanceRatio);
   const modules = Math.max(consumption > 0 ? 4 : 0, Math.ceil((kwpNeeded * 1000) / QUICK_MODULE_W));
   const energy = calcEnergy(

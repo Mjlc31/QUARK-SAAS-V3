@@ -7,6 +7,7 @@ import { SkeletonPage as SkeletonLoader } from './components/SkeletonLoader';
 
 const Dashboard = React.lazy(() => import('./pages/Dashboard'));
 const CRM = React.lazy(() => import('./pages/CRM'));
+const SiteBills = React.lazy(() => import('./pages/SiteBills'));
 const Calculator = React.lazy(() => import('./pages/Calculator'));
 const Tasks = React.lazy(() => import('./pages/Tasks'));
 const Conversations = React.lazy(() => import('./pages/Conversations'));
@@ -91,6 +92,7 @@ const MainLayout: React.FC = () => {
             {/* Core 11 Routes */}
             <Route path="/" element={<PageWrapper><Dashboard /></PageWrapper>} />
             <Route path="/crm" element={<PageWrapper><CRM /></PageWrapper>} />
+            <Route path="/faturas-site" element={<PageWrapper><SiteBills /></PageWrapper>} />
             <Route path="/conversations" element={<PageWrapper><Conversations /></PageWrapper>} />
             <Route path="/propostas" element={<PageWrapper><Proposals /></PageWrapper>} />
             <Route path="/propostas/nova" element={<PageWrapper><ProposalEditorPage /></PageWrapper>} />

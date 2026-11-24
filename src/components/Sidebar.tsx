@@ -13,6 +13,7 @@ import {
   Headphones,
   Wrench,
   ScrollText,
+  Receipt,
 } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
 import { NavLink, useNavigate, useLocation } from 'react-router-dom';
@@ -73,6 +74,7 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
   const commercialItems = [
     { id: 'dashboard', label: 'Visão Geral', icon: LayoutDashboard, path: '/' },
     { id: 'crm', label: 'Leads & CRM', icon: Users, path: '/crm' },
+    { id: 'faturas-site', label: 'Faturas do site', icon: Receipt, path: '/faturas-site' },
     { id: 'conversations', label: 'WhatsApp & IA', icon: MessageSquare, path: '/conversations' },
     { id: 'propostas', label: 'Propostas', icon: FileText, path: '/propostas' },
   ];
