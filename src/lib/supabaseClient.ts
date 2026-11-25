@@ -48,9 +48,10 @@ console.log(
 );
 
 /**
- * Fetch resiliente com auto-recuperação de sessão:
- * Se qualquer chamada retornar 401 Unauthorized por causa de token expirado ou inválido,
- * remove o token corrompido do armazenamento e reexecuta imediatamente com a chave anônima (anon).
+ * Fetch resiliente para sessões expiradas/corrompidas:
+ * Se uma chamada receber 401/400 por JWT expirado ou inválido, limpa os tokens
+ * corrompidos e notifica o AuthContext via evento "quark:auth-expired" para
+ * exigir reautenticação sem deixar o app em estado zumbi.
  */
 const authRecoveryFetch: typeof fetch = async (input, init) => {
   const res = await fetch(input, init);
@@ -66,14 +67,32 @@ const authRecoveryFetch: typeof fetch = async (input, init) => {
         text.includes('invalid_grant');
 
       if (isAuthProblem) {
-        console.warn('⚠️ [Supabase] Sessão expirada ou token inválido detectado. Recuperando com credenciais anônimas limpas...');
-        try {
-          safeStorage.removeItem('quark-auth-token');
-          safeStorage.removeItem('sb-sumydaewtszecrvdgoku-auth-token');
-        } catch (_) {}
+        const headers = new Headers(init?.headers);
+        const authHeader = headers.get('Authorization') || '';
+        const hadUserToken = Boolean(authHeader && !authHeader.endsWith(finalKey));
+        const method = (init?.method || 'GET').toUpperCase();
+        const isWriteOp = method !== 'GET' && method !== 'HEAD';
+        const isPermanentTokenFailure =
+          text.includes('Refresh Token Not Found') ||
+          text.includes('invalid_grant') ||
+          text.includes('invalid JWT');
 
-        if (init?.headers) {
-          const headers = new Headers(init.headers);
+        console.warn('⚠️ [Supabase] Sessão expirada ou token inválido detectado.');
+        // Só apaga o armazenamento quando o refresh token / assinatura for inválido em definitivo;
+        // em simples JWT expired (1h), preserva o refresh_token para permitir refreshSession().
+        if (isPermanentTokenFailure) {
+          try {
+            safeStorage.removeItem('quark-auth-token');
+            safeStorage.removeItem('sb-sumydaewtszecrvdgoku-auth-token');
+          } catch (_) {}
+          if (hadUserToken && typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('quark:auth-expired'));
+          }
+        }
+
+        // Só reexecuta como anon em leituras públicas; em escritas ou RPCs privadas
+        // propaga o 401 para o editor renovar a sessão ou abrir reautenticação.
+        if (!isWriteOp && !hadUserToken && init?.headers) {
           headers.set('apikey', finalKey);
           headers.set('Authorization', `Bearer ${finalKey}`);
           return fetch(input, { ...init, headers });

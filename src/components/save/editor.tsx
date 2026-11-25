@@ -13,10 +13,11 @@ import { PROPOSAL_STATUS } from "@/lib/constants";
 import { addDays, whatsappUrl } from "@/lib/format";
 import { brl, fmtNum, pct } from "@/lib/pricing";
 import { CHARGER_OPTIONS, calcSave, mergeSave, type SaveCostItem, type SaveInputs } from "@/lib/save";
-import { duplicateProposal, syncOpportunityAmount } from "@/lib/proposal-actions";
+import { clearProposalDraft, duplicateProposal, loadProposalDraft, persistProposal, saveProposalDraft, syncOpportunityAmount } from "@/lib/proposal-actions";
 import { supabase } from "@/lib/supabase/client";
 import { logCrmNote, useCrmLeads, findLead, saveQuickLead, type CrmLead } from "@/lib/crm-leads";
 import { NewLeadModal } from "@/components/proposal/NewLeadModal";
+import { ReauthModal } from "@/components/proposal/ReauthModal";
 import { ViewsPill } from "@/components/ProposalViews";
 import type { Proposal } from "@/lib/types";
 
@@ -32,9 +33,16 @@ export function SaveEditor({ proposal, initialLeadId }: { proposal?: Proposal; i
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [sheet, setSheet] = useState(false);
+  const [reauthOpen, setReauthOpen] = useState(false);
   const isSavingRef = useRef(false);
+  const inFlightSaveRef = useRef<Promise<Proposal | null> | null>(null);
+  const pendingSaveOptsRef = useRef<{ silent?: boolean; extra?: Partial<Proposal> } | null>(null);
   const current = useRef(proposal);
-  current.current = proposal;
+  useEffect(() => {
+    current.current = proposal;
+  }, [proposal]);
+
+  const draftKey = proposal?.id ? `quark_draft_save_${proposal.id}` : "quark_draft_save_new";
 
   const { data: leads } = useCrmLeads();
   const [showNewLead, setShowNewLead] = useState(false);
@@ -42,8 +50,24 @@ export function SaveEditor({ proposal, initialLeadId }: { proposal?: Proposal; i
 
   useEffect(() => {
     if (proposal || inputs || !settingsLoaded) return;
+    const savedDraft = loadProposalDraft<{
+      inputs?: SaveInputs;
+      leadId?: string | null;
+      typedClientName?: string;
+      title?: string;
+    }>(draftKey);
+    const sameTarget = !initialLeadId || savedDraft?.leadId === initialLeadId;
+    if (savedDraft?.inputs && sameTarget) {
+      setInputs(mergeSave(savedDraft.inputs));
+      if (savedDraft.leadId && !initialLeadId) setLeadId(savedDraft.leadId);
+      if (savedDraft.typedClientName) setTypedClientName(savedDraft.typedClientName);
+      if (savedDraft.title) setTitle(savedDraft.title);
+      setDirty(true);
+      toast("Rascunho S.A.V.E recuperado", { icon: "💾" });
+      return;
+    }
     setInputs(mergeSave(settings.saveDefaults));
-  }, [proposal, inputs, settingsLoaded, settings.saveDefaults]);
+  }, [proposal, inputs, settingsLoaded, settings.saveDefaults, draftKey, initialLeadId]);
 
   const result = useMemo(() => (inputs ? calcSave(inputs) : null), [inputs]);
 
@@ -79,7 +103,17 @@ export function SaveEditor({ proposal, initialLeadId }: { proposal?: Proposal; i
 
   async function save(opts: { silent?: boolean; extra?: Partial<Proposal> } = {}): Promise<Proposal | null> {
     if (!inputs || !result) return null;
-    if (isSavingRef.current) return null;
+    if (isSavingRef.current) {
+      if (!opts.silent && inFlightSaveRef.current) {
+        const prev = await inFlightSaveRef.current;
+        if (prev && !opts.extra) {
+          toast.success("Orçamento salvo com sucesso!", { id: "save-proposal-status" });
+          return prev;
+        }
+      } else {
+        return null;
+      }
+    }
 
     let activeLeadId = leadId;
     if (!activeLeadId && typedClientName.trim()) {
@@ -122,6 +156,8 @@ export function SaveEditor({ proposal, initialLeadId }: { proposal?: Proposal; i
       return null;
     }
 
+    saveProposalDraft(draftKey, { inputs, leadId: activeLeadId, typedClientName, title });
+
     isSavingRef.current = true;
     setSaving(true);
     if (!opts.silent) {
@@ -129,11 +165,13 @@ export function SaveEditor({ proposal, initialLeadId }: { proposal?: Proposal; i
     }
     // A infraestrutura por metro acompanha sempre a distância informada.
     const synced: SaveInputs = { ...inputs, extraCosts: inputs.extraCosts.map((it) => (it.key === "infra" ? { ...it, qty: inputs.distanceM, value: inputs.distanceM * it.unit } : it)) };
+    const runSave = async (): Promise<Proposal | null> => {
     try {
       const isUuid = (val?: string | null): val is string =>
         typeof val === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val);
       const oppId = activeLeadId && isUuid(activeLeadId) ? activeLeadId : null;
       const validUserId = isUuid(user?.id) ? user.id : (isUuid(current.current?.user_id) ? current.current.user_id : "7dacc88f-9ebd-4710-a1be-0647841db24a");
+      const nFinite = (v: number) => (Number.isFinite(v) ? v : 0);
 
       const effectiveClientName = lead?.name || typedClientName.trim() || "Cliente";
       const row = {
@@ -152,72 +190,40 @@ export function SaveEditor({ proposal, initialLeadId }: { proposal?: Proposal; i
           title: title || (effectiveClientName ? `Proposta S.A.V.E — ${effectiveClientName}` : null),
           lead: lead ? { id: lead.id, name: lead.name, city: lead.city, phone: lead.phone } : { id: activeLeadId, name: effectiveClientName },
         },
-        power_kwp: inputs.chargerPowerKw,
-        system_size_kw: inputs.chargerPowerKw,
+        power_kwp: nFinite(inputs.chargerPowerKw),
+        system_size_kw: nFinite(inputs.chargerPowerKw),
         monthly_generation: 0,
-        direct_cost: result.directCost,
-        commission_value: result.commissionValue,
-        tax_value: result.taxValue,
-        profit_value: result.profitValue,
-        final_price: result.finalPrice,
+        direct_cost: nFinite(result.directCost),
+        commission_value: nFinite(result.commissionValue),
+        tax_value: nFinite(result.taxValue),
+        profit_value: nFinite(result.profitValue),
+        final_price: nFinite(result.finalPrice),
         valid_until: current.current?.valid_until && current.current.status !== "rascunho" ? current.current.valid_until : addDays(inputs.validityDays),
         updated_at: new Date().toISOString(),
         ...opts.extra,
       };
       const sb = supabase();
-      let saved: Proposal | null = null;
-
-      const payloadToSave = {
-        ...(current.current?.id ? { id: current.current.id } : {}),
-        ...row,
-      };
-
-      // 1. Persistência via RPC save_proposal com timeout resiliente (8000ms)
-      try {
-        const rpcPromise = sb.rpc("save_proposal", { p_proposal: payloadToSave });
-        const timeoutPromise = new Promise<{ data: null; error: any }>((resolve) =>
-          setTimeout(() => resolve({ data: null, error: new Error("save_proposal_timeout") }), 8000)
-        );
-        const { data: rpcData, error: rpcErr } = await Promise.race([rpcPromise, timeoutPromise]);
-        if (!rpcErr && rpcData && typeof rpcData === "object" && (rpcData as any).id) {
-          saved = rpcData as Proposal;
-        } else if (rpcErr) {
-          console.warn("[SaveEditor] save_proposal RPC avisou:", rpcErr);
-        }
-      } catch (rpcEx) {
-        console.warn("[SaveEditor] save_proposal RPC failed, fallback to direct query:", rpcEx);
-      }
-
-      // 2. Fallback resiliente caso as chamadas RPC falhem
-      if (!saved) {
-        try {
-          const directPromise = current.current
-            ? sb.from("proposals").update(row).eq("id", current.current.id).select("*").maybeSingle()
-            : sb.from("proposals").insert(row).select("*").maybeSingle();
-
-          const timeoutPromise = new Promise<{ data: null; error: any }>((resolve) =>
-            setTimeout(() => resolve({ data: null, error: new Error("direct_save_timeout") }), 8000)
-          );
-          const res = await Promise.race([directPromise, timeoutPromise]);
-
-          if (res?.data) {
-            saved = res.data as Proposal;
-          } else if (res?.error) {
-            console.error("[SaveEditor] Direct save error:", res.error);
+      const persisted = await persistProposal({ existingId: current.current?.id, row });
+      if (!persisted.ok) {
+        if (persisted.reason === "auth") {
+          pendingSaveOptsRef.current = opts;
+          if (!opts.silent) {
+            toast.error(persisted.message, { id: "save-proposal-status" });
+            setReauthOpen(true);
+          } else {
+            toast.dismiss("save-proposal-status");
           }
-        } catch (directEx) {
-          console.error("[SaveEditor] Direct save exception:", directEx);
+          return null;
         }
-      }
-
-      if (!saved) {
         if (!opts.silent) {
-          toast.error("Não foi possível salvar o orçamento S.A.V.E. Tente novamente.", { id: "save-proposal-status" });
+          toast.error(persisted.message, { id: "save-proposal-status" });
         } else {
           toast.dismiss("save-proposal-status");
         }
         return null;
       }
+      const saved = persisted.proposal;
+      clearProposalDraft(draftKey);
 
       const enrichedSaved: Proposal = {
         ...saved,
@@ -331,11 +337,17 @@ export function SaveEditor({ proposal, initialLeadId }: { proposal?: Proposal; i
       return null;
     } finally {
       isSavingRef.current = false;
+      inFlightSaveRef.current = null;
       setSaving(false);
       if (opts.silent) {
         toast.dismiss("save-proposal-status");
       }
     }
+    };
+
+    const p = runSave();
+    inFlightSaveRef.current = p;
+    return p;
   }
 
   async function share(kind: "copy" | "whatsapp" | "open") {
@@ -688,6 +700,20 @@ export function SaveEditor({ proposal, initialLeadId }: { proposal?: Proposal; i
           }}
         />
       )}
+
+      <ReauthModal
+        open={reauthOpen}
+        defaultEmail={user?.email}
+        onClose={() => setReauthOpen(false)}
+        onSuccess={() => {
+          setReauthOpen(false);
+          const pending = pendingSaveOptsRef.current ?? {};
+          pendingSaveOptsRef.current = null;
+          setTimeout(() => {
+            save(pending);
+          }, 50);
+        }}
+      />
 
       {sheet && (
         <div className="fixed inset-0 z-50 lg:hidden">

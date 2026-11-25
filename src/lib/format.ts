@@ -69,7 +69,8 @@ export function fromLocalInput(v: string) {
 }
 
 export function addDays(days: number) {
+  const n = Number.isFinite(Number(days)) ? Number(days) : 10;
   const d = new Date();
-  d.setDate(d.getDate() + days);
+  d.setDate(d.getDate() + n);
   return d.toISOString().slice(0, 10);
 }

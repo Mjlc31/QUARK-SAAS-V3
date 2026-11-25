@@ -132,3 +132,147 @@ export async function duplicateProposal(id: string, userId: string): Promise<{ i
   return data as { id: string; number: number };
 }
 
+/** Detecta erros de autenticação/sessão expirada ou bloqueio de RLS por acesso anônimo. */
+export function isProposalAuthError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const e = err as { code?: string; status?: number; message?: string };
+  const msg = String(e.message || "").toLowerCase();
+  return (
+    e.code === "42501" ||
+    e.code === "PGRST301" ||
+    e.status === 401 ||
+    msg.includes("permission denied") ||
+    msg.includes("row-level security") ||
+    msg.includes("jwt") ||
+    msg.includes("not authenticated") ||
+    msg.includes("session")
+  );
+}
+
+export type PersistProposalResult =
+  | { ok: true; proposal: Proposal }
+  | { ok: false; reason: "auth"; message: string }
+  | { ok: false; reason: "error"; message: string };
+
+/**
+ * Persiste proposta (criação ou atualização) via RPC atômica `save_proposal` com
+ * renovação automática de sessão expirada, detecção imediata de falta de login e fallback direto.
+ */
+export async function persistProposal(opts: {
+  existingId?: string | null;
+  row: Record<string, any>;
+}): Promise<PersistProposalResult> {
+  const sb = supabase();
+
+  const ensureSession = async (forceRefresh = false): Promise<boolean> => {
+    try {
+      if (!forceRefresh) {
+        const sessRes = await Promise.race([
+          sb.auth.getSession(),
+          new Promise<{ data: { session: null } }>((resolve) => setTimeout(() => resolve({ data: { session: null } }), 2500)),
+        ]);
+        const token = sessRes?.data?.session?.access_token;
+        const expiresAt = sessRes?.data?.session?.expires_at ?? 0;
+        if (token && (!expiresAt || expiresAt * 1000 > Date.now() + 15_000)) {
+          return true;
+        }
+      }
+      const refRes = await Promise.race([
+        sb.auth.refreshSession(),
+        new Promise<{ data: { session: null } }>((resolve) => setTimeout(() => resolve({ data: { session: null } }), 3000)),
+      ]);
+      return Boolean(refRes?.data?.session?.access_token);
+    } catch {
+      return false;
+    }
+  };
+
+  if (!(await ensureSession(false))) {
+    return { ok: false, reason: "auth", message: "Sua sessão expirou. Confirme seu login para salvar." };
+  }
+
+  const payloadToSave = {
+    ...(opts.existingId ? { id: opts.existingId } : {}),
+    ...opts.row,
+  };
+
+  const callRpc = async () => {
+    const rpcPromise = sb.rpc("save_proposal", { p_proposal: payloadToSave });
+    const timeoutPromise = new Promise<{ data: null; error: any }>((resolve) =>
+      setTimeout(() => resolve({ data: null, error: new Error("Tempo limite excedido ao salvar orçamento (save_proposal)") }), 9000)
+    );
+    return Promise.race([rpcPromise, timeoutPromise]);
+  };
+
+  let rpcErr: any = null;
+  try {
+    let { data: rpcData, error } = await callRpc();
+    if (error && isProposalAuthError(error) && (await ensureSession(true))) {
+      const retried = await callRpc();
+      rpcData = retried.data;
+      error = retried.error;
+    }
+    if (!error && rpcData && typeof rpcData === "object" && (rpcData as any).id) {
+      return { ok: true, proposal: rpcData as Proposal };
+    }
+    rpcErr = error;
+  } catch (err) {
+    rpcErr = err;
+  }
+
+  if (isProposalAuthError(rpcErr)) {
+    return { ok: false, reason: "auth", message: "Sua sessão expirou. Confirme seu login para salvar." };
+  }
+
+  let directErr: any = null;
+  try {
+    const directPromise = opts.existingId
+      ? sb.from("proposals").update(opts.row).eq("id", opts.existingId).select("*").maybeSingle()
+      : sb.from("proposals").insert(opts.row).select("*").maybeSingle();
+    const timeoutPromise = new Promise<{ data: null; error: any }>((resolve) =>
+      setTimeout(() => resolve({ data: null, error: new Error("Tempo limite excedido ao gravar proposta no banco") }), 9000)
+    );
+    const res = await Promise.race([directPromise, timeoutPromise]);
+    if (res?.data) {
+      return { ok: true, proposal: res.data as Proposal };
+    }
+    directErr = res?.error;
+  } catch (err) {
+    directErr = err;
+  }
+
+  if (isProposalAuthError(directErr)) {
+    return { ok: false, reason: "auth", message: "Sua sessão expirou. Confirme seu login para salvar." };
+  }
+
+  const msg = directErr?.message || rpcErr?.message || "Não foi possível salvar o orçamento. Tente novamente.";
+  return { ok: false, reason: "error", message: msg };
+}
+
+export function saveProposalDraft(key: string, payload: unknown) {
+  try {
+    sessionStorage.setItem(key, JSON.stringify({ savedAt: Date.now(), payload }));
+  } catch (_) {}
+}
+
+export function loadProposalDraft<T>(key: string, maxAgeMs = 2 * 60 * 60 * 1000): T | null {
+  try {
+    const raw = sessionStorage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed.savedAt !== "number" || Date.now() - parsed.savedAt > maxAgeMs) {
+      sessionStorage.removeItem(key);
+      return null;
+    }
+    return (parsed.payload as T) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export function clearProposalDraft(key: string) {
+  try {
+    sessionStorage.removeItem(key);
+  } catch (_) {}
+}
+

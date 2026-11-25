@@ -41,11 +41,12 @@ import { TrackingCard } from "@/components/proposal/TrackingCard";
 import { MACEIO_TARIFF, effectiveTariff, mergeInputs, toStoredSettings, type KitPreset } from "@/lib/defaults";
 import { addDays, formatPhone, whatsappUrl } from "@/lib/format";
 import { brl, calcEnergy, calcPricing, fmtNum, type AmountMode, type PriceComponent, type ProposalInputs } from "@/lib/pricing";
-import { duplicateProposal, syncOpportunityAmount } from "@/lib/proposal-actions";
+import { clearProposalDraft, duplicateProposal, loadProposalDraft, persistProposal, saveProposalDraft, syncOpportunityAmount } from "@/lib/proposal-actions";
 import { supabase } from "@/lib/supabase/client";
 import type { Proposal } from "@/lib/types";
 import { BillPreview, Checkout, StepNav } from "./checkout";
 import { NewLeadModal } from "./NewLeadModal";
+import { ReauthModal } from "./ReauthModal";
 
 const MODULE_BRANDS = ["Jinko Solar", "Canadian Solar", "Trina Solar", "JA Solar", "LONGi", "Risen", "DAH Solar", "BYD", "Sunova", "Osda", "Znshine", "TW Solar", "AE Solar", "DMEGC"];
 const INVERTER_BRANDS = ["Sungrow", "Huawei", "Growatt", "Deye", "Solis", "GoodWe", "Fronius", "SolarEdge", "SAJ", "WEG", "Hoymiles", "APsystems", "Enphase", "Livoltek"];
@@ -79,21 +80,45 @@ export function ProposalEditor({ proposal, initialLeadId }: { proposal?: Proposa
   const [dirty, setDirty] = useState(false);
   const [sheet, setSheet] = useState(false);
   const [showNewLead, setShowNewLead] = useState(false);
+  const [reauthOpen, setReauthOpen] = useState(false);
   const isSavingRef = useRef(false);
+  const inFlightSaveRef = useRef<Promise<Proposal | null> | null>(null);
+  const pendingSaveOptsRef = useRef<{ silent?: boolean; extra?: Partial<Proposal> } | null>(null);
   const current = useRef(proposal);
-  current.current = proposal;
+  useEffect(() => {
+    current.current = proposal;
+  }, [proposal]);
 
+  const draftKey = proposal?.id ? `quark_draft_solar_${proposal.id}` : "quark_draft_solar_new";
   
   const lead = findLead(leads, leadId) ?? getLocalLeadById(leadId) ?? null;
 
-  // Novo orçamento: parte dos padrões configurados + dados de consumo do lead.
+  const leadAppliedFor = useRef<string | null>(proposal?.lead_id ?? null);
+
+  // Novo orçamento: parte dos padrões configurados (ou recupera rascunho não salvo após reautenticação).
   useEffect(() => {
     if (proposal || inputs || !settingsLoaded) return;
+    const savedDraft = loadProposalDraft<{
+      inputs?: ProposalInputs;
+      leadId?: string | null;
+      typedClientName?: string;
+      title?: string;
+    }>(draftKey);
+    const sameTarget = !initialLeadId || savedDraft?.leadId === initialLeadId;
+    if (savedDraft?.inputs && sameTarget) {
+      if (savedDraft.leadId) leadAppliedFor.current = savedDraft.leadId;
+      setInputs(mergeInputs(savedDraft.inputs));
+      if (savedDraft.leadId && !initialLeadId) setLeadId(savedDraft.leadId);
+      if (savedDraft.typedClientName) setTypedClientName(savedDraft.typedClientName);
+      if (savedDraft.title) setTitle(savedDraft.title);
+      setDirty(true);
+      toast("Rascunho recuperado automaticamente", { icon: "💾" });
+      return;
+    }
     const base = mergeInputs(settings.defaults);
     setInputs({ ...base, tariff: effectiveTariff(base.tariff) });
-  }, [proposal, inputs, settingsLoaded, settings.defaults]);
+  }, [proposal, inputs, settingsLoaded, settings.defaults, draftKey, initialLeadId]);
 
-  const leadAppliedFor = useRef<string | null>(proposal?.lead_id ?? null);
   useEffect(() => {
     if (!lead || !inputs) return;
     if (leadAppliedFor.current === lead.id && inputs.consumptionKwh > 0) return;
@@ -208,7 +233,18 @@ export function ProposalEditor({ proposal, initialLeadId }: { proposal?: Proposa
 
   async function save(opts: { silent?: boolean; extra?: Partial<Proposal> } = {}): Promise<Proposal | null> {
     if (!inputs || !pricing || !energy) return null;
-    if (isSavingRef.current) return null;
+    if (isSavingRef.current) {
+      // Se o usuário clicou manualmente enquanto um autosave rodava, aguarda terminar em vez de ignorar o clique.
+      if (!opts.silent && inFlightSaveRef.current) {
+        const prev = await inFlightSaveRef.current;
+        if (prev && !opts.extra) {
+          toast.success("Orçamento salvo com sucesso!", { id: "save-proposal-status" });
+          return prev;
+        }
+      } else {
+        return null;
+      }
+    }
 
     let activeLeadId = leadId;
     if (!activeLeadId && typedClientName.trim()) {
@@ -253,100 +289,76 @@ export function ProposalEditor({ proposal, initialLeadId }: { proposal?: Proposa
       return null;
     }
 
+    // Preserva rascunho em sessionStorage antes de tentar gravar no banco
+    saveProposalDraft(draftKey, { inputs, leadId: activeLeadId, typedClientName, title });
+
     isSavingRef.current = true;
     setSaving(true);
     if (!opts.silent) {
       toast.loading("Salvando orçamento...", { id: "save-proposal-status" });
     }
-    try {
-      const isUuid = (val?: string | null): val is string =>
-        typeof val === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val);
-      const oppId = activeLeadId && isUuid(activeLeadId) ? activeLeadId : null;
-      const validUserId = isUuid(user?.id) ? user.id : (isUuid(current.current?.user_id) ? current.current.user_id : "7dacc88f-9ebd-4710-a1be-0647841db24a");
 
-      const effectiveClientName = lead?.name || typedClientName.trim() || "Cliente";
-      const row = {
-        lead_id: activeLeadId,
-        opportunity_id: oppId,
-        user_id: validUserId,
-        created_by: validUserId,
-        title: title || (effectiveClientName ? `Proposta Solar — ${effectiveClientName}` : null),
-        client_name: effectiveClientName,
-        city: lead?.city || null,
-        phone: lead?.phone || null,
-        inputs,
-        data: {
-          ...((current.current as any)?.data || {}),
-          inputs,
-          title: title || (effectiveClientName ? `Proposta Solar — ${effectiveClientName}` : null),
-          lead: lead ? { id: lead.id, name: lead.name, city: lead.city, phone: lead.phone } : { id: activeLeadId, name: effectiveClientName },
-        },
-        power_kwp: pricing.powerKwp,
-        system_size_kw: pricing.powerKwp,
-        monthly_generation: Math.round(energy.monthlyGeneration),
-        direct_cost: pricing.directCost,
-        commission_value: pricing.commissionValue,
-        tax_value: pricing.taxValue,
-        profit_value: pricing.profitValue,
-        final_price: pricing.finalPrice,
-        valid_until: current.current?.valid_until && current.current.status !== "rascunho" ? current.current.valid_until : addDays(inputs.validityDays),
-        updated_at: new Date().toISOString(),
-        ...opts.extra,
-      };
-      const sb = supabase();
-      let saved: Proposal | null = null;
-
-      const payloadToSave = {
-        ...(current.current?.id ? { id: current.current.id } : {}),
-        ...row,
-      };
-
-      // 1. Persistência via RPC save_proposal com timeout resiliente (8000ms)
+    const runSave = async (): Promise<Proposal | null> => {
       try {
-        const rpcPromise = sb.rpc("save_proposal", { p_proposal: payloadToSave });
-        const timeoutPromise = new Promise<{ data: null; error: any }>((resolve) =>
-          setTimeout(() => resolve({ data: null, error: new Error("save_proposal_timeout") }), 8000)
-        );
-        const { data: rpcData, error: rpcErr } = await Promise.race([rpcPromise, timeoutPromise]);
-        if (!rpcErr && rpcData && typeof rpcData === "object" && (rpcData as any).id) {
-          saved = rpcData as Proposal;
-        } else if (rpcErr) {
-          console.warn("[ProposalEditor] save_proposal RPC avisou:", rpcErr);
-        }
-      } catch (rpcEx) {
-        console.warn("[ProposalEditor] save_proposal RPC failed, fallback to direct query:", rpcEx);
-      }
+        const isUuid = (val?: string | null): val is string =>
+          typeof val === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val);
+        const oppId = activeLeadId && isUuid(activeLeadId) ? activeLeadId : null;
+        const validUserId = isUuid(user?.id) ? user.id : (isUuid(current.current?.user_id) ? current.current.user_id : "7dacc88f-9ebd-4710-a1be-0647841db24a");
+        const nFinite = (v: number) => (Number.isFinite(v) ? v : 0);
 
-      // 2. Fallback resiliente caso as chamadas RPC falhem
-      if (!saved) {
-        try {
-          const directPromise = current.current
-            ? sb.from("proposals").update(row).eq("id", current.current.id).select("*").maybeSingle()
-            : sb.from("proposals").insert(row).select("*").maybeSingle();
+        const effectiveClientName = lead?.name || typedClientName.trim() || "Cliente";
+        const row = {
+          lead_id: activeLeadId,
+          opportunity_id: oppId,
+          user_id: validUserId,
+          created_by: validUserId,
+          title: title || (effectiveClientName ? `Proposta Solar — ${effectiveClientName}` : null),
+          client_name: effectiveClientName,
+          city: lead?.city || null,
+          phone: lead?.phone || null,
+          inputs,
+          data: {
+            ...((current.current as any)?.data || {}),
+            inputs,
+            title: title || (effectiveClientName ? `Proposta Solar — ${effectiveClientName}` : null),
+            lead: lead ? { id: lead.id, name: lead.name, city: lead.city, phone: lead.phone } : { id: activeLeadId, name: effectiveClientName },
+          },
+          power_kwp: nFinite(pricing.powerKwp),
+          system_size_kw: nFinite(pricing.powerKwp),
+          monthly_generation: nFinite(Math.round(energy.monthlyGeneration)),
+          direct_cost: nFinite(pricing.directCost),
+          commission_value: nFinite(pricing.commissionValue),
+          tax_value: nFinite(pricing.taxValue),
+          profit_value: nFinite(pricing.profitValue),
+          final_price: nFinite(pricing.finalPrice),
+          valid_until: current.current?.valid_until && current.current.status !== "rascunho" ? current.current.valid_until : addDays(inputs.validityDays),
+          updated_at: new Date().toISOString(),
+          ...opts.extra,
+        };
 
-          const timeoutPromise = new Promise<{ data: null; error: any }>((resolve) =>
-            setTimeout(() => resolve({ data: null, error: new Error("direct_save_timeout") }), 8000)
-          );
-          const res = await Promise.race([directPromise, timeoutPromise]);
-
-          if (res?.data) {
-            saved = res.data as Proposal;
-          } else if (res?.error) {
-            console.error("[ProposalEditor] Direct save error:", res.error);
+        const sb = supabase();
+        const persisted = await persistProposal({ existingId: current.current?.id, row });
+        if (!persisted.ok) {
+          if (persisted.reason === "auth") {
+            pendingSaveOptsRef.current = opts;
+            if (!opts.silent) {
+              toast.error(persisted.message, { id: "save-proposal-status" });
+              setReauthOpen(true);
+            } else {
+              toast.dismiss("save-proposal-status");
+            }
+            return null;
           }
-        } catch (directEx) {
-          console.error("[ProposalEditor] Direct save exception:", directEx);
+          if (!opts.silent) {
+            toast.error(persisted.message, { id: "save-proposal-status" });
+          } else {
+            toast.dismiss("save-proposal-status");
+          }
+          return null;
         }
-      }
+        const saved = persisted.proposal;
 
-      if (!saved) {
-        if (!opts.silent) {
-          toast.error("Não foi possível salvar o orçamento. Tente novamente.", { id: "save-proposal-status" });
-        } else {
-          toast.dismiss("save-proposal-status");
-        }
-        return null;
-      }
+        clearProposalDraft(draftKey);
 
       const enrichedSaved: Proposal = {
         ...saved,
@@ -462,11 +474,17 @@ export function ProposalEditor({ proposal, initialLeadId }: { proposal?: Proposa
       return null;
     } finally {
       isSavingRef.current = false;
+      inFlightSaveRef.current = null;
       setSaving(false);
       if (opts.silent) {
         toast.dismiss("save-proposal-status");
       }
     }
+    };
+
+    const p = runSave();
+    inFlightSaveRef.current = p;
+    return p;
   }
 
   async function share(kind: "copy" | "whatsapp" | "open") {
@@ -1111,6 +1129,20 @@ export function ProposalEditor({ proposal, initialLeadId }: { proposal?: Proposa
           }}
         />
       )}
+
+      <ReauthModal
+        open={reauthOpen}
+        defaultEmail={user?.email}
+        onClose={() => setReauthOpen(false)}
+        onSuccess={() => {
+          setReauthOpen(false);
+          const pending = pendingSaveOptsRef.current ?? {};
+          pendingSaveOptsRef.current = null;
+          setTimeout(() => {
+            save(pending);
+          }, 50);
+        }}
+      />
 
       {sheet && (
         <div className="fixed inset-0 z-50 lg:hidden">

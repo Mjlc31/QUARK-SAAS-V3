@@ -104,6 +104,9 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         if (offlineUserStr) {
           initialLoadHandled = true;
           setUser(JSON.parse(offlineUserStr));
+        } else {
+          // Token ausente ou expirado no boot: evita sessão "zumbi" sem JWT válido
+          setUser(null);
         }
       }
     });
@@ -120,37 +123,41 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         localStorage.removeItem('quark_offline_user');
         checkSupabaseConnection();
       } else if (!localStorage.getItem('quark_offline_user')) {
-        if (event !== 'INITIAL_SESSION') {
-          setUser(null);
-        }
+        setUser(null);
       }
     });
+
+    const onAuthExpired = () => {
+      setIsSupabaseConnected(false);
+    };
+    window.addEventListener('quark:auth-expired', onAuthExpired);
 
     const connInterval = setInterval(checkSupabaseConnection, 30000);
     return () => {
       subscription.unsubscribe();
+      window.removeEventListener('quark:auth-expired', onAuthExpired);
       clearInterval(connInterval);
     };
   }, []);
 
   const checkSupabaseConnection = async () => {
     try {
+      const { data: sess } = await supabase.auth.getSession();
+      if (!sess?.session?.access_token) {
+        setIsSupabaseConnected(false);
+        return;
+      }
       const timeoutPromise = new Promise<{ error: any }>((_, reject) =>
         setTimeout(() => reject(new Error('timeout')), 4000)
       );
       const queryPromise = supabase.from('opportunities').select('id').limit(1);
       const res = await Promise.race([queryPromise, timeoutPromise]) as any;
       const error = res?.error;
-      const isConnected = !error || (error.code !== 'PGRST301' && !error.message?.includes('fetch') && !error.message?.includes('network'));
+      const isConnected = !error || (error.code !== 'PGRST301' && error.code !== '42501' && !error.message?.includes('fetch') && !error.message?.includes('network'));
       setIsSupabaseConnected(isConnected);
       if (!isConnected) console.warn("⚠️ Supabase status notice:", error?.message);
-    } catch (err) {
-      try {
-        const ping = await fetch('/api/opportunities', { method: 'HEAD', signal: AbortSignal.timeout(1500) });
-        setIsSupabaseConnected(ping.ok || ping.status === 200 || ping.status === 304);
-      } catch {
-        setIsSupabaseConnected(typeof navigator !== 'undefined' ? navigator.onLine : false);
-      }
+    } catch {
+      setIsSupabaseConnected(false);
     }
   };
 

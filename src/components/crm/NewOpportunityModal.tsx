@@ -217,6 +217,12 @@ export function NewOpportunityModal({
         try {
           const { error } = await supabase.from("opportunities").insert([fullDbPayload]);
           if (error) {
+            const msg = String(error.message || "").toLowerCase();
+            const isAuth = error.code === "42501" || msg.includes("row-level security") || msg.includes("permission denied") || msg.includes("jwt");
+            if (isAuth) {
+              toast.error("Sua sessão expirou: o lead ficou só no cache local e não foi salvo no banco. Faça login novamente.");
+              return;
+            }
             console.warn("Aviso ao salvar no Supabase, tentando insert com campos essenciais:", error.message);
             const coreRow = {
               id: newId,
@@ -232,7 +238,10 @@ export function NewOpportunityModal({
               avg_bill: fullDbPayload.avg_bill,
               user_id: currentUserId,
             };
-            await supabase.from("opportunities").insert([coreRow]);
+            const retryRes = await supabase.from("opportunities").insert([coreRow]);
+            if (retryRes.error) {
+              toast.error(`Erro ao gravar lead no banco: ${retryRes.error.message}`);
+            }
           }
         } catch (err: any) {
           console.warn("Supabase insert erro:", err?.message || err);
