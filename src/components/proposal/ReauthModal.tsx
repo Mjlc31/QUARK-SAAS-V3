@@ -3,6 +3,7 @@ import { Lock, ShieldAlert } from "lucide-react";
 import { toast } from "react-hot-toast";
 import { Button, Field, Input, Modal } from "@/components/ui";
 import { useAuth } from "@/contexts/AuthContext";
+import { supabase } from "@/lib/supabaseClient";
 
 /**
  * Modal de reautenticação rápida dentro do editor:
@@ -33,8 +34,8 @@ export function ReauthModal({
 
   if (!open) return null;
 
-  async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
+  async function handleSubmit(e?: React.FormEvent) {
+    e?.preventDefault();
     if (!email.trim() || !password) {
       setErrMsg("Informe seu e-mail e senha.");
       return;
@@ -47,7 +48,12 @@ export function ReauthModal({
         setErrMsg(error.message?.includes("Invalid login") ? "E-mail ou senha incorretos." : error.message || "Falha ao autenticar.");
         return;
       }
-      toast.success("Sessão renovada! Salvando seu orçamento...");
+      const { data: sess } = await supabase.auth.getSession();
+      if (!sess?.session?.access_token) {
+        setErrMsg("Não foi possível confirmar a sessão no servidor. Recarregue a página e faça login novamente.");
+        return;
+      }
+      toast.success("Sessão renovada! Salvando...");
       setPassword("");
       onSuccess();
     } catch (err: any) {
@@ -72,8 +78,8 @@ export function ReauthModal({
           <Button variant="ghost" onClick={onClose} disabled={loading}>
             Cancelar
           </Button>
-          <Button form="reauth-proposal-form" type="submit" loading={loading}>
-            <Lock className="h-4 w-4" /> Entrar e salvar orçamento
+          <Button type="button" loading={loading} onClick={() => handleSubmit()}>
+            <Lock className="h-4 w-4" /> Entrar e salvar
           </Button>
         </>
       }

@@ -163,17 +163,17 @@ export async function ensureAuthenticatedSession(
     if (!forceRefresh) {
       const sessRes = await Promise.race([
         sb.auth.getSession(),
-        new Promise<{ data: { session: null } }>((resolve) => setTimeout(() => resolve({ data: { session: null } }), 4000)),
+        new Promise<{ data: { session: null } }>((resolve) => setTimeout(() => resolve({ data: { session: null } }), 5000)),
       ]);
       const token = sessRes?.data?.session?.access_token;
       const expiresAt = sessRes?.data?.session?.expires_at ?? 0;
-      if (token && (!expiresAt || expiresAt * 1000 > Date.now() + 15_000)) {
+      if (token && (!expiresAt || expiresAt * 1000 > Date.now() + 5_000)) {
         return true;
       }
     }
     const refRes = await Promise.race([
       sb.auth.refreshSession(),
-      new Promise<{ data: { session: null }; error?: any }>((resolve) => setTimeout(() => resolve({ data: { session: null } }), 6000)),
+      new Promise<{ data: { session: null }; error?: any }>((resolve) => setTimeout(() => resolve({ data: { session: null } }), 8000)),
     ]);
     if ((refRes as any)?.error && !refRes?.data?.session?.access_token) {
       return false;
