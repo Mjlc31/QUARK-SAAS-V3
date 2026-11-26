@@ -155,6 +155,95 @@ export type PersistProposalResult =
   | { ok: false; reason: "auth"; message: string }
   | { ok: false; reason: "error"; message: string };
 
+export async function ensureAuthenticatedSession(
+  sb: ReturnType<typeof supabase>,
+  forceRefresh = false,
+): Promise<boolean> {
+  try {
+    if (!forceRefresh) {
+      const sessRes = await Promise.race([
+        sb.auth.getSession(),
+        new Promise<{ data: { session: null } }>((resolve) => setTimeout(() => resolve({ data: { session: null } }), 4000)),
+      ]);
+      const token = sessRes?.data?.session?.access_token;
+      const expiresAt = sessRes?.data?.session?.expires_at ?? 0;
+      if (token && (!expiresAt || expiresAt * 1000 > Date.now() + 15_000)) {
+        return true;
+      }
+    }
+    const refRes = await Promise.race([
+      sb.auth.refreshSession(),
+      new Promise<{ data: { session: null }; error?: any }>((resolve) => setTimeout(() => resolve({ data: { session: null } }), 6000)),
+    ]);
+    if ((refRes as any)?.error && !refRes?.data?.session?.access_token) {
+      return false;
+    }
+    return Boolean(refRes?.data?.session?.access_token);
+  } catch {
+    return false;
+  }
+}
+
+export type PersistOpportunityResult =
+  | { ok: true; opportunity: Record<string, any> }
+  | { ok: false; reason: "auth" | "error"; message: string };
+
+/** Persiste oportunidade no CRM via RPC `save_opportunity` com verificação de sessão e fallback. */
+export async function persistOpportunity(opts: {
+  existingId?: string | null;
+  row: Record<string, any>;
+}): Promise<PersistOpportunityResult> {
+  const sb = supabase();
+  if (!(await ensureAuthenticatedSession(sb, false))) {
+    return { ok: false, reason: "auth", message: "Sua sessão expirou. Confirme seu login para salvar no CRM." };
+  }
+
+  const payload = { ...(opts.existingId ? { id: opts.existingId } : {}), ...opts.row };
+  const callRpc = async () => {
+    const rpcPromise = sb.rpc("save_opportunity", { p_opp: payload });
+    const timeoutPromise = new Promise<{ data: null; error: any }>((resolve) =>
+      setTimeout(() => resolve({ data: null, error: new Error("Tempo limite excedido ao salvar oportunidade") }), 9000)
+    );
+    return Promise.race([rpcPromise, timeoutPromise]);
+  };
+
+  let rpcErr: any = null;
+  try {
+    let { data, error } = await callRpc();
+    if (error && isProposalAuthError(error) && (await ensureAuthenticatedSession(sb, true))) {
+      const retried = await callRpc();
+      data = retried.data;
+      error = retried.error;
+    }
+    if (!error && data && typeof data === "object" && (data as any).id) {
+      return { ok: true, opportunity: data as Record<string, any> };
+    }
+    rpcErr = error;
+  } catch (err) {
+    rpcErr = err;
+  }
+
+  if (isProposalAuthError(rpcErr)) {
+    return { ok: false, reason: "auth", message: "Sua sessão expirou. Confirme seu login para salvar no CRM." };
+  }
+
+  // Fallback direto na tabela opportunities
+  try {
+    const direct = opts.existingId
+      ? await sb.from("opportunities").update(opts.row).eq("id", opts.existingId).select("*").maybeSingle()
+      : await sb.from("opportunities").insert([opts.row]).select("*").maybeSingle();
+    if (direct?.data) {
+      return { ok: true, opportunity: direct.data as Record<string, any> };
+    }
+    if (direct?.error && isProposalAuthError(direct.error)) {
+      return { ok: false, reason: "auth", message: "Sua sessão expirou. Confirme seu login para salvar no CRM." };
+    }
+    return { ok: false, reason: "error", message: direct?.error?.message || rpcErr?.message || "Erro ao salvar oportunidade." };
+  } catch (err: any) {
+    return { ok: false, reason: "error", message: err?.message || rpcErr?.message || "Erro ao salvar oportunidade." };
+  }
+}
+
 /**
  * Persiste proposta (criação ou atualização) via RPC atômica `save_proposal` com
  * renovação automática de sessão expirada, detecção imediata de falta de login e fallback direto.
@@ -165,33 +254,7 @@ export async function persistProposal(opts: {
 }): Promise<PersistProposalResult> {
   const sb = supabase();
 
-  const ensureSession = async (forceRefresh = false): Promise<boolean> => {
-    try {
-      if (!forceRefresh) {
-        const sessRes = await Promise.race([
-          sb.auth.getSession(),
-          new Promise<{ data: { session: null } }>((resolve) => setTimeout(() => resolve({ data: { session: null } }), 4000)),
-        ]);
-        const token = sessRes?.data?.session?.access_token;
-        const expiresAt = sessRes?.data?.session?.expires_at ?? 0;
-        if (token && (!expiresAt || expiresAt * 1000 > Date.now() + 15_000)) {
-          return true;
-        }
-      }
-      const refRes = await Promise.race([
-        sb.auth.refreshSession(),
-        new Promise<{ data: { session: null }; error?: any }>((resolve) => setTimeout(() => resolve({ data: { session: null } }), 6000)),
-      ]);
-      if ((refRes as any)?.error && !refRes?.data?.session?.access_token) {
-        return false;
-      }
-      return Boolean(refRes?.data?.session?.access_token);
-    } catch {
-      return false;
-    }
-  };
-
-  if (!(await ensureSession(false))) {
+  if (!(await ensureAuthenticatedSession(sb, false))) {
     return { ok: false, reason: "auth", message: "Sua sessão expirou. Confirme seu login para salvar." };
   }
 
@@ -211,7 +274,7 @@ export async function persistProposal(opts: {
   let rpcErr: any = null;
   try {
     let { data: rpcData, error } = await callRpc();
-    if (error && isProposalAuthError(error) && (await ensureSession(true))) {
+    if (error && isProposalAuthError(error) && (await ensureAuthenticatedSession(sb, true))) {
       const retried = await callRpc();
       rpcData = retried.data;
       error = retried.error;

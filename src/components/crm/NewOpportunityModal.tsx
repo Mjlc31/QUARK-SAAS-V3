@@ -7,6 +7,9 @@ import { type Opportunity } from "@/lib/crm";
 import { MACEIO_TARIFF } from "@/lib/defaults";
 import { brl, fmtNum } from "@/lib/pricing";
 import { formatPhone, onlyDigits } from "@/lib/format";
+import { ReauthModal } from "@/components/proposal/ReauthModal";
+import { useAuth } from "@/contexts/AuthContext";
+import { persistOpportunity } from "@/lib/proposal-actions";
 import { LEAD_SOURCES, SERVICES, type ServiceId } from "@/lib/services";
 import { supabase } from "@/lib/supabaseClient";
 
@@ -41,9 +44,11 @@ export function NewOpportunityModal({
   onSaved: (o: Opportunity, merged: boolean) => void;
   existingOpps?: Opportunity[];
 }) {
+  const { user } = useAuth();
   const [form, setForm] = useState(EMPTY);
   const [services, setServices] = useState<ServiceId[]>(["solar"]);
   const [saving, setSaving] = useState(false);
+  const [reauthOpen, setReauthOpen] = useState(false);
   const set = <K extends keyof typeof EMPTY>(k: K, v: (typeof EMPTY)[K]) => setForm((f) => ({ ...f, [k]: v }));
   const hasSolar = services.some((s) => s === "solar" || s === "gestao" || s === "projeto");
   const estimatedKwh = form.avg_bill > 0 ? Math.round(Math.max(0, form.avg_bill - 25) / MACEIO_TARIFF) : 0;
@@ -52,19 +57,16 @@ export function NewOpportunityModal({
 
   const toggle = (id: ServiceId) => setServices((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]));
 
-  async function submit(e: React.FormEvent) {
-    e.preventDefault();
+  async function submit(e?: React.FormEvent) {
+    e?.preventDefault();
     if (!form.title.trim()) return toast.error("Informe o nome do cliente");
     if (phoneError) return toast.error("WhatsApp incompleto");
     if (!services.length) return toast.error("Escolha ao menos um serviço");
     setSaving(true);
 
     try {
-      // 1. Resolução ultrarrápida de usuário a partir da sessão local (timeout seguro de 400ms para evitar deadlocks de abas)
-      const sessionPromise = supabase.auth.getSession().catch(() => ({ data: { session: null } }));
-      const timeoutPromise = new Promise<{ data: { session: null } }>((resolve) => setTimeout(() => resolve({ data: { session: null } }), 400));
-      const { data: sessionData } = await Promise.race([sessionPromise, timeoutPromise]);
-      const currentUserId = sessionData?.session?.user?.id || "7dacc88f-9ebd-4710-a1be-0647841db24a";
+      const { data: sessionData } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }));
+      const currentUserId = sessionData?.session?.user?.id || user?.id || "7dacc88f-9ebd-4710-a1be-0647841db24a";
 
       // Payload para o PostgreSQL: NUNCA incluir colunas geradas ('client_name', 'value', 'pipeline_stage')
       const dbPayload = {
@@ -89,7 +91,6 @@ export function NewOpportunityModal({
         user_id: currentUserId,
       };
 
-      // 2. Verificação instantânea de duplicatas na memória / cache local (0ms de rede)
       const oppList = existingOpps && existingOpps.length > 0 ? existingOpps : (() => {
         try {
           const raw = localStorage.getItem("quark_crm_kanban_v4");
@@ -104,7 +105,6 @@ export function NewOpportunityModal({
       const existing = oppList.find((opp: Opportunity) => {
         if (!opp || opp.deleted_at) return false;
         const oppTitle = (opp.title || "").trim().toLowerCase();
-        // Só mescla se for o mesmo cliente/nome para não sobrescrever negócios distintos
         if (oppTitle !== cleanTitleInput) return false;
 
         const oppDigits = onlyDigits(opp.phone || "");
@@ -117,77 +117,43 @@ export function NewOpportunityModal({
         return phoneMatch || emailMatch;
       });
 
-      if (existing) {
-        // Caso 1: Mescla com oportunidade existente
-        const updatedOpp: Opportunity = {
-          ...existing,
-          ...dbPayload,
-          client_name: dbPayload.title,
-          value: dbPayload.amount,
-          services: [...new Set([...(existing.services ?? []), ...services])],
-          status: existing.status === "Perdido" ? "Lead" : existing.status,
-          updated_at: new Date().toISOString(),
-        };
-
-        // Resposta instantânea na interface (Optimistic UI - 0ms de espera)
-        setSaving(false);
-        onSaved(updatedOpp, true);
-        onClose();
-        toast(`Cliente já existia (“${updatedOpp.title}”, etapa ${updatedOpp.status}) — dados mesclados.`, { icon: "🔗" });
-
-        // Persistência assíncrona no Supabase sem colunas geradas
-        (async () => {
-          try {
-            const patch: Record<string, any> = {
-              ...dbPayload,
-              services: updatedOpp.services,
-              updated_at: new Date().toISOString(),
-            };
-            if (existing.status === "Perdido") patch.status = "Lead";
-            delete patch.amount; // não substitui valor financeiro existente a menos que explícito
-
-            const { error } = await supabase.from("opportunities").update(patch).eq("id", existing.id);
-            if (error) console.warn("Falha no update da oportunidade:", error.message);
-          } catch (err: any) {
-            console.warn("Supabase update error:", err?.message || err);
+      const payloadToPersist: Record<string, any> = existing
+        ? {
+            ...dbPayload,
+            services: [...new Set([...(existing.services ?? []), ...services])],
+            status: existing.status === "Perdido" ? "Lead" : existing.status,
+            amount: existing.amount ?? dbPayload.amount,
           }
-        })();
+        : dbPayload;
 
+      const persisted = await persistOpportunity({
+        existingId: existing?.id ?? null,
+        row: payloadToPersist,
+      });
+
+      if (!persisted.ok) {
+        setSaving(false);
+        toast.error(persisted.message);
+        if (persisted.reason === "auth") {
+          setReauthOpen(true);
+        }
         return;
       }
 
-      // Caso 2: Nova oportunidade
-      const newId = typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : `opp_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
-      const now = new Date().toISOString();
-
-      const fullDbPayload = {
-        id: newId,
-        ...dbPayload,
-        created_at: now,
-        updated_at: now,
-      };
-
-      const savedOpp: Opportunity = {
-        ...fullDbPayload,
-        client_name: fullDbPayload.title,
-        value: fullDbPayload.amount,
-        pipeline_stage: "Lead",
+      const savedOpp = {
+        ...(persisted.opportunity as unknown as Opportunity),
+        client_name: persisted.opportunity.client_name || persisted.opportunity.title,
+        value: persisted.opportunity.amount ?? 0,
+        pipeline_stage: persisted.opportunity.pipeline_stage || persisted.opportunity.status || "Lead",
       } as Opportunity;
 
-      // Resposta instantânea na interface (Optimistic UI - 0ms de espera)
-      setSaving(false);
-      onSaved(savedOpp, false);
-      onClose();
-      toast.success("Oportunidade criada");
-
-      // Atualiza imediatamente os caches L2 para resposta instantânea em todo o app
       try {
         const cachedDashboardRaw = localStorage.getItem("quark_dashboard_crm_v4");
         if (cachedDashboardRaw) {
           const cachedDashboard = JSON.parse(cachedDashboardRaw);
           if (Array.isArray(cachedDashboard)) {
-            cachedDashboard.unshift(savedOpp);
-            localStorage.setItem("quark_dashboard_crm_v4", JSON.stringify(cachedDashboard));
+            const next = [savedOpp, ...cachedDashboard.filter((o: any) => o.id !== savedOpp.id)];
+            localStorage.setItem("quark_dashboard_crm_v4", JSON.stringify(next));
           }
         }
       } catch (_) {}
@@ -195,7 +161,7 @@ export function NewOpportunityModal({
       try {
         const cachedRaw = localStorage.getItem("quark_opportunities");
         const list: Opportunity[] = cachedRaw ? JSON.parse(cachedRaw) : [];
-        localStorage.setItem("quark_opportunities", JSON.stringify([savedOpp, ...list]));
+        localStorage.setItem("quark_opportunities", JSON.stringify([savedOpp, ...list.filter((o) => o.id !== savedOpp.id)]));
       } catch (_) {}
 
       try {
@@ -203,59 +169,21 @@ export function NewOpportunityModal({
         if (rawKanban) {
           const kanbanData = JSON.parse(rawKanban);
           if (kanbanData && Array.isArray(kanbanData.opps)) {
-            kanbanData.opps.unshift(savedOpp);
+            kanbanData.opps = [savedOpp, ...kanbanData.opps.filter((o: any) => o.id !== savedOpp.id)];
             localStorage.setItem("quark_crm_kanban_v4", JSON.stringify(kanbanData));
           }
         }
       } catch (_) {}
 
-      // Notifica instantaneamente Dashboard e outras telas via evento
       window.dispatchEvent(new CustomEvent("quark_crm_updated", { detail: savedOpp }));
-
-      // Persiste no Supabase de forma resiliente
-      (async () => {
-        try {
-          const { error } = await supabase.from("opportunities").insert([fullDbPayload]);
-          if (error) {
-            const msg = String(error.message || "").toLowerCase();
-            const isAuth = error.code === "42501" || msg.includes("row-level security") || msg.includes("permission denied") || msg.includes("jwt");
-            if (isAuth) {
-              toast.error("Sua sessão expirou: o lead ficou só no cache local e não foi salvo no banco. Faça login novamente.");
-              return;
-            }
-            console.warn("Aviso ao salvar no Supabase, tentando insert com campos essenciais:", error.message);
-            const coreRow = {
-              id: newId,
-              title: fullDbPayload.title,
-              phone: fullDbPayload.phone,
-              email: fullDbPayload.email,
-              city: fullDbPayload.city,
-              status: fullDbPayload.status,
-              amount: fullDbPayload.amount,
-              segment: fullDbPayload.segment,
-              services: fullDbPayload.services,
-              consumption_kwh: fullDbPayload.consumption_kwh,
-              avg_bill: fullDbPayload.avg_bill,
-              user_id: currentUserId,
-            };
-            const retryRes = await supabase.from("opportunities").insert([coreRow]);
-            if (retryRes.error) {
-              toast.error(`Erro ao gravar lead no banco: ${retryRes.error.message}`);
-            }
-          }
-        } catch (err: any) {
-          console.warn("Supabase insert erro:", err?.message || err);
-        }
-      })();
-
-      // Sincroniza fire-and-forget com endpoint de oportunidades se disponível
-      try {
-        fetch("/api/opportunities", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(savedOpp),
-        }).catch(() => {});
-      } catch (_) {}
+      setSaving(false);
+      onSaved(savedOpp, Boolean(existing));
+      onClose();
+      if (existing) {
+        toast(`Cliente já existia (“${savedOpp.title}”, etapa ${savedOpp.status}) — dados mesclados.`, { icon: "🔗" });
+      } else {
+        toast.success("Oportunidade salva no CRM!");
+      }
     } catch (err: any) {
       console.error("Erro inesperado ao salvar oportunidade:", err);
       setSaving(false);
@@ -406,6 +334,17 @@ export function NewOpportunityModal({
           <Sparkles className="h-3.5 w-3.5 text-lime-300" /> Se o telefone já estiver no CRM, os dados são mesclados — nada de lead duplicado.
         </p>
       </form>
+      <ReauthModal
+        open={reauthOpen}
+        defaultEmail={user?.email}
+        onClose={() => setReauthOpen(false)}
+        onSuccess={() => {
+          setReauthOpen(false);
+          setTimeout(() => {
+            submit();
+          }, 50);
+        }}
+      />
     </Modal>
   );
 }
