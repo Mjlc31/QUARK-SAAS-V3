@@ -111,17 +111,23 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       }
     });
 
-    const { data: { subscription } } = supabase.auth.onAuthStateChange(async (event, session) => {
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
       if (event === 'PASSWORD_RECOVERY') setIsRecoveryMode(true);
 
       if (session?.user) {
         if (initialLoadHandled && event === 'INITIAL_SESSION') return;
         initialLoadHandled = true;
-
-        const newUser = await resolveUserProfile(session.user);
-        setUser(newUser);
         localStorage.removeItem('quark_offline_user');
-        checkSupabaseConnection();
+        setIsSupabaseConnected(true);
+
+        // NUNCA aguardar queries Supabase dentro do callback de onAuthStateChange (causa deadlock em signInWithPassword no supabase-js v2)
+        const sessionUser = session.user;
+        setTimeout(() => {
+          resolveUserProfile(sessionUser).then((newUser) => {
+            setUser(newUser);
+            checkSupabaseConnection();
+          }).catch(() => {});
+        }, 0);
       } else if (!localStorage.getItem('quark_offline_user')) {
         setUser(null);
       }

@@ -43,9 +43,14 @@ export function ReauthModal({
     setErrMsg("");
     setLoading(true);
     try {
-      const { error } = await login(email.trim(), password);
-      if (error) {
-        setErrMsg(error.message?.includes("Invalid login") ? "E-mail ou senha incorretos." : error.message || "Falha ao autenticar.");
+      const loginResult = await Promise.race([
+        login(email.trim(), password),
+        new Promise<{ error: { message: string } }>((resolve) =>
+          setTimeout(() => resolve({ error: { message: "Tempo limite excedido ao autenticar. Tente novamente." } }), 10_000)
+        ),
+      ]);
+      if (loginResult.error) {
+        setErrMsg(loginResult.error.message?.includes("Invalid login") ? "E-mail ou senha incorretos." : loginResult.error.message || "Falha ao autenticar.");
         return;
       }
       const { data: sess } = await supabase.auth.getSession();
