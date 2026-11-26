@@ -52,6 +52,14 @@ function setStoredCache<T>(key: string, value: T) {
   } catch (_) {}
 }
 
+export function getLiveCache<T>(key: string): T | undefined {
+  return getStoredCache<T>(key);
+}
+
+export function setLiveCache<T>(key: string, value: T) {
+  setStoredCache(key, value);
+}
+
 /* --------------------------------------------------------------- realtime */
 
 /** Um único canal Realtime para o app inteiro; cada tela só registra ouvintes. */

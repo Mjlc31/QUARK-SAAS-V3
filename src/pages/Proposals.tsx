@@ -19,7 +19,7 @@ import { ViewStatus } from "@/components/proposal/ViewStatus";
 import { fetchProposalViews, type ProposalView } from "@/lib/proposal-tracking";
 import type { Product, Proposal, ProposalStatus } from "@/lib/types";
 import { useAuth } from "@/contexts/AuthContext";
-import { duplicateProposal, rescueLocalProposalEdits } from "@/lib/proposal-actions";
+import { duplicateProposal, isProposalAuthError, rescueLocalProposalEdits } from "@/lib/proposal-actions";
 
 type Filter = "todas" | ProposalStatus;
 
@@ -56,7 +56,15 @@ function Proposals() {
       // Última alteração primeiro: orçamento editado agora sobe para o topo
       let rawProposals: any[] = [];
       try {
-        const { data: rpcData, error: rpcErr } = await supabase().rpc("get_proposals", { p_limit: 100 });
+        let { data: rpcData, error: rpcErr } = await supabase().rpc("get_proposals", { p_limit: 100 });
+        if (rpcErr && isProposalAuthError(rpcErr)) {
+          const { data: ref } = await supabase().auth.refreshSession();
+          if (ref?.session?.access_token) {
+            const retried = await supabase().rpc("get_proposals", { p_limit: 100 });
+            rpcData = retried.data;
+            rpcErr = retried.error;
+          }
+        }
         if (!rpcErr && Array.isArray(rpcData) && rpcData.length > 0) {
           rawProposals = rpcData;
         }

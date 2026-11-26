@@ -1,5 +1,6 @@
 "use client";
 
+import { getLiveCache, setLiveCache } from "./live";
 import { supabase } from "./supabase/client";
 import type { Proposal } from "./types";
 
@@ -169,7 +170,7 @@ export async function persistProposal(opts: {
       if (!forceRefresh) {
         const sessRes = await Promise.race([
           sb.auth.getSession(),
-          new Promise<{ data: { session: null } }>((resolve) => setTimeout(() => resolve({ data: { session: null } }), 2500)),
+          new Promise<{ data: { session: null } }>((resolve) => setTimeout(() => resolve({ data: { session: null } }), 4000)),
         ]);
         const token = sessRes?.data?.session?.access_token;
         const expiresAt = sessRes?.data?.session?.expires_at ?? 0;
@@ -179,8 +180,11 @@ export async function persistProposal(opts: {
       }
       const refRes = await Promise.race([
         sb.auth.refreshSession(),
-        new Promise<{ data: { session: null } }>((resolve) => setTimeout(() => resolve({ data: { session: null } }), 3000)),
+        new Promise<{ data: { session: null }; error?: any }>((resolve) => setTimeout(() => resolve({ data: { session: null } }), 6000)),
       ]);
+      if ((refRes as any)?.error && !refRes?.data?.session?.access_token) {
+        return false;
+      }
       return Boolean(refRes?.data?.session?.access_token);
     } catch {
       return false;
@@ -225,14 +229,22 @@ export async function persistProposal(opts: {
   }
 
   let directErr: any = null;
-  try {
+  const runDirect = async (rowPayload: Record<string, any>) => {
     const directPromise = opts.existingId
-      ? sb.from("proposals").update(opts.row).eq("id", opts.existingId).select("*").maybeSingle()
-      : sb.from("proposals").insert(opts.row).select("*").maybeSingle();
+      ? sb.from("proposals").update(rowPayload).eq("id", opts.existingId).select("*").maybeSingle()
+      : sb.from("proposals").insert(rowPayload).select("*").maybeSingle();
     const timeoutPromise = new Promise<{ data: null; error: any }>((resolve) =>
       setTimeout(() => resolve({ data: null, error: new Error("Tempo limite excedido ao gravar proposta no banco") }), 9000)
     );
-    const res = await Promise.race([directPromise, timeoutPromise]);
+    return Promise.race([directPromise, timeoutPromise]);
+  };
+
+  try {
+    let res = await runDirect(opts.row);
+    if (!res?.data && res?.error?.code === "23503" && opts.row.opportunity_id) {
+      // Lead local ainda não existe em opportunities: grava sem FK para não bloquear o orçamento.
+      res = await runDirect({ ...opts.row, opportunity_id: null });
+    }
     if (res?.data) {
       return { ok: true, proposal: res.data as Proposal };
     }
@@ -273,6 +285,75 @@ export function loadProposalDraft<T>(key: string, maxAgeMs = 2 * 60 * 60 * 1000)
 export function clearProposalDraft(key: string) {
   try {
     sessionStorage.removeItem(key);
+  } catch (_) {}
+}
+
+/** Atualiza imediatamente os caches L1/L2 da lista, editor e CRM após salvar um orçamento. */
+export function syncSavedProposalCaches(
+  enrichedSaved: Proposal,
+  activeLeadId: string | null,
+  effectiveClientName: string,
+) {
+  try {
+    setLiveCache(`quark_proposal_edit_${enrichedSaved.id}`, enrichedSaved);
+    const existingList = getLiveCache<any[]>("quark_proposals_list");
+    if (Array.isArray(existingList)) {
+      const idx = existingList.findIndex(
+        (item: any) => item.id === enrichedSaved.id || String(item.number) === String(enrichedSaved.number),
+      );
+      const updatedList =
+        idx >= 0 ? [enrichedSaved, ...existingList.filter((_, i) => i !== idx)] : [enrichedSaved, ...existingList];
+      setLiveCache("quark_proposals_list", updatedList);
+    }
+  } catch (_) {}
+
+  try {
+    const crmKey = "quark_crm_kanban_v4";
+    const rawCrm = localStorage.getItem(crmKey);
+    if (rawCrm) {
+      const crmData = JSON.parse(rawCrm);
+      if (crmData && Array.isArray(crmData.proposals)) {
+        const oppProp = {
+          id: enrichedSaved.id,
+          number: enrichedSaved.number,
+          lead_id: enrichedSaved.lead_id || enrichedSaved.opportunity_id || activeLeadId,
+          opportunity_id: enrichedSaved.opportunity_id || activeLeadId,
+          client_name: effectiveClientName,
+          title: enrichedSaved.title,
+          status: enrichedSaved.status || "enviada",
+          final_price: Number(enrichedSaved.final_price) || 0,
+          power_kwp: Number(enrichedSaved.power_kwp) || 0,
+          public_token: enrichedSaved.public_token || "",
+          created_at: enrichedSaved.created_at || new Date().toISOString(),
+          updated_at: enrichedSaved.updated_at || new Date().toISOString(),
+        };
+        const pIdx = crmData.proposals.findIndex(
+          (p: any) => p.id === enrichedSaved.id || String(p.number) === String(enrichedSaved.number),
+        );
+        crmData.proposals =
+          pIdx >= 0
+            ? [oppProp, ...crmData.proposals.filter((_: any, i: number) => i !== pIdx)]
+            : [oppProp, ...crmData.proposals];
+
+        if (crmData.opps && Array.isArray(crmData.opps)) {
+          const oppIdx = crmData.opps.findIndex(
+            (o: any) =>
+              o.id === activeLeadId ||
+              o.id === enrichedSaved.lead_id ||
+              o.id === enrichedSaved.opportunity_id ||
+              (o.title && o.title.toLowerCase().trim() === effectiveClientName.toLowerCase().trim()),
+          );
+          if (oppIdx >= 0) {
+            crmData.opps[oppIdx] = {
+              ...crmData.opps[oppIdx],
+              amount: Number(enrichedSaved.final_price) || crmData.opps[oppIdx].amount,
+              system_power: Number(enrichedSaved.power_kwp) || crmData.opps[oppIdx].system_power,
+            };
+          }
+        }
+        localStorage.setItem(crmKey, JSON.stringify(crmData));
+      }
+    }
   } catch (_) {}
 }
 
