@@ -2,7 +2,7 @@ import { assertEquals } from 'jsr:@std/assert@1';
 
 Deno.env.set('SUPABASE_URL', 'http://localhost');
 Deno.env.set('SUPABASE_SERVICE_ROLE_KEY', 'test');
-const { resolveAssignee, eventBody, brDate } = await import('./index.ts');
+const { resolveAssignee, eventBody, brDate, hasValidTaskNotifySecret, handleRequest } = await import('./index.ts');
 
 const team = [
   { id: 'a', name: 'Arthur Moraes', email: 'arthur@x.com', phone: '5582993236678' },
@@ -27,4 +27,51 @@ Deno.test('eventBody: dia inteiro no dia do prazo, virada de mês', () => {
 Deno.test('brDate não desloca o dia', () => {
   assertEquals(brDate('2026-12-01'), '01/12/2026');
   assertEquals(brDate(null), 'Sem prazo');
+});
+
+Deno.test('hasValidTaskNotifySecret exige segredo configurado e header exato', () => {
+  Deno.env.delete('TASK_NOTIFY_SECRET');
+  assertEquals(
+    hasValidTaskNotifySecret(new Request('http://localhost', { method: 'POST', headers: { 'x-task-notify-secret': 'abc' } })),
+    false,
+  );
+
+  Deno.env.set('TASK_NOTIFY_SECRET', 'segredo-super-forte');
+  assertEquals(hasValidTaskNotifySecret(new Request('http://localhost', { method: 'POST' })), false);
+  assertEquals(
+    hasValidTaskNotifySecret(new Request('http://localhost', { method: 'POST', headers: { 'x-task-notify-secret': 'errado' } })),
+    false,
+  );
+  assertEquals(
+    hasValidTaskNotifySecret(
+      new Request('http://localhost', { method: 'POST', headers: { 'x-task-notify-secret': 'segredo-super-forte' } }),
+    ),
+    true,
+  );
+});
+
+Deno.test('handleRequest bloqueia modos automáticos sem x-task-notify-secret e rejeita métodos != POST', async () => {
+  Deno.env.set('TASK_NOTIFY_SECRET', 'segredo-super-forte');
+
+  const getRes = await handleRequest(new Request('http://localhost', { method: 'GET' }));
+  assertEquals(getRes.status, 405);
+
+  const noSecretDefault = await handleRequest(
+    new Request('http://localhost', { method: 'POST', body: '{}' }),
+  );
+  assertEquals(noSecretDefault.status, 401);
+
+  const noSecretDigest = await handleRequest(
+    new Request('http://localhost', { method: 'POST', body: JSON.stringify({ mode: 'digest' }) }),
+  );
+  assertEquals(noSecretDigest.status, 401);
+
+  const wrongSecret = await handleRequest(
+    new Request('http://localhost', {
+      method: 'POST',
+      headers: { 'x-task-notify-secret': 'invalido' },
+      body: JSON.stringify({ mode: 'digest' }),
+    }),
+  );
+  assertEquals(wrongSecret.status, 401);
 });

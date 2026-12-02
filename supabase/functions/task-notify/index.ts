@@ -226,21 +226,46 @@ async function resend(req: Request, id: string) {
     await sendWhatsApp(who.phone, newTaskMessage(t as TaskRow, who));
     return json({ ok: true, whatsappSent: true });
   } catch (err) {
-    return json({ ok: false, error: String(err) }, 502);
+    console.error('[resend]', id, err);
+    return json({ ok: false, error: 'Falha ao enviar notificação via WhatsApp' }, 502);
+  }
+}
+
+function constantTimeEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+export function hasValidTaskNotifySecret(req: Request): boolean {
+  const expected = Deno.env.get('TASK_NOTIFY_SECRET');
+  if (!expected) return false;
+  const provided = req.headers.get('x-task-notify-secret') || '';
+  if (!provided) return false;
+  return constantTimeEqual(provided, expected);
+}
+
+export async function handleRequest(req: Request): Promise<Response> {
+  if (req.method === 'OPTIONS') return new Response(null, { headers: CORS });
+  if (req.method !== 'POST') return json({ ok: false, error: 'Método não permitido' }, 405);
+  try {
+    const rawBody = await req.json().catch(() => ({}));
+    const body = rawBody && typeof rawBody === 'object' ? (rawBody as Record<string, unknown>) : {};
+    if (typeof body.resend === 'string') return await resend(req, body.resend);
+    if (!hasValidTaskNotifySecret(req)) {
+      return json({ ok: false, error: 'Não autorizado' }, 401);
+    }
+    if (body.mode === 'digest') return json({ ok: true, ...(await digest()) });
+    return json({ ok: true, processed: await processPending() });
+  } catch (err) {
+    console.error('[task-notify]', err);
+    return json({ ok: false, error: 'Erro interno ao processar notificações' }, 500);
   }
 }
 
 if (import.meta.main) {
-  Deno.serve(async (req) => {
-    if (req.method === 'OPTIONS') return new Response(null, { headers: CORS });
-    try {
-      const body = await req.json().catch(() => ({}));
-      if (typeof body.resend === 'string') return await resend(req, body.resend);
-      if (body.mode === 'digest') return json({ ok: true, ...(await digest()) });
-      return json({ ok: true, processed: await processPending() });
-    } catch (err) {
-      console.error('[task-notify]', err);
-      return json({ ok: false, error: String(err) }, 500);
-    }
-  });
+  Deno.serve(handleRequest);
 }
