@@ -60,7 +60,10 @@ export const SignaturePad = forwardRef<SignaturePadHandle, { name: string; scrip
 
   useEffect(() => {
     resize();
+    let lastWidth = window.innerWidth;
     const onResize = () => {
+      if (window.innerWidth === lastWidth) return;
+      lastWidth = window.innerWidth;
       resize();
       setEmptyState(true);
     };

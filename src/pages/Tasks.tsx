@@ -5,8 +5,13 @@ import { useApp } from '../contexts/AppContext';
 import { whatsappUrl } from '../lib/format';
 import toast from 'react-hot-toast';
 import { AttentionAlerts } from '../components/AttentionAlerts';
+import { supabase } from '../lib/supabaseClient';
 
-// 1. Mock Data
+// Datas de tarefa são 'YYYY-MM-DD' locais: nunca passar por new Date(str), que interpreta como UTC (dia anterior no Brasil)
+const localDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const formatDay = (deadline?: string) => deadline ? deadline.slice(0, 10).split('-').reverse().join('/') : 'Sem prazo';
+
+// Fallback se o diretório de perfis não carregar
 const TEAM_MEMBERS = [
   { id: 'arthur', name: 'Arthur Duda', phone: '5582993236678', email: 'arthurmoraesp12@gmail.com' },
   { id: 'anderson', name: 'Anderson Alves', phone: '5582991831476', email: 'ctt.andersonalves@gmail.com' }
@@ -17,7 +22,7 @@ const Tasks: React.FC = () => {
   const teamMembers = users && users.length > 0 ? users.map(u => ({
     id: u.id,
     name: u.name,
-    phone: (u as any).phone || '',
+    phone: u.phone || '',
     email: u.email || '',
   })) : TEAM_MEMBERS;
   const [filter, setFilter] = useState<'All' | string>('All');
@@ -32,14 +37,14 @@ const Tasks: React.FC = () => {
     title: '',
     assignee: teamMembers[0]?.name || 'Equipe',
     priority: 'Medium' as 'High' | 'Medium' | 'Low',
-    deadline: new Date().toISOString().split('T')[0],
+    deadline: localDay(new Date()),
     notifyWhatsapp: true,
     notifyEmail: false
   });
 
   const getNotificationMessage = (taskTitle: string, priority: string, deadline: string, assigneeName: string) => {
     const firstName = assigneeName.split(' ')[0];
-    const dateText = deadline ? new Date(deadline).toLocaleDateString('pt-BR') : 'Sem data definida';
+    const dateText = deadline ? formatDay(deadline) : 'Sem data definida';
 
     let emoji = '🟢';
     let prefix = 'Informativo';
@@ -58,75 +63,50 @@ const Tasks: React.FC = () => {
     };
   };
 
-  const handleNotify = async (type: 'whatsapp' | 'email', taskData: { title: string, priority: string, deadline: string, assignee: string }) => {
+  const handleNotify = async (type: 'whatsapp' | 'email', taskData: { id?: string, title: string, priority: string, deadline: string, assignee: string }) => {
     const member = teamMembers.find(m => m.name === taskData.assignee);
     if (!member) {
       toast("Contato do responsável não encontrado na base de dados.");
       return;
     }
 
-    const { body, subject } = getNotificationMessage(taskData.title, taskData.priority, taskData.deadline, taskData.assignee);
-
     if (type === 'whatsapp') {
-      try {
-        const response = await fetch('/agent/task-notify', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${import.meta.env.VITE_SUPABASE_ANON_KEY}` },
-          body: JSON.stringify({
-            title: taskData.title,
-            assignee: taskData.assignee,
-            assigneePhone: member.phone,
-            priority: taskData.priority,
-            deadline: taskData.deadline,
-            notifyWhatsapp: true,
-            insertCalendar: false
-          })
-        });
-        const result = await response.json();
-        if (result.whatsappSent) {
-          toast(`📲 Tarefa delegada via WhatsApp para ${member.name.split(' ')[0]}!`);
-        } else {
-          toast(`Aviso: O Backend alcançou o servidor mas a mensagem falhou (QR Code lido?).`);
-        }
-      } catch (err) {
-        console.error(err);
-        toast.error("Erro ao conectar com o serviço de notificações (porta 3001).");
+      if (!taskData.id) return;
+      const { data, error } = await supabase.functions.invoke('task-notify', { body: { resend: taskData.id } });
+      if (error || !data?.ok) {
+        const detail = (await (error as { context?: Response })?.context?.json?.().catch(() => null))?.error || data?.error;
+        toast.error(`WhatsApp não enviado${detail ? `: ${detail}` : ''}`);
+      } else {
+        toast.success(`📲 Tarefa enviada via WhatsApp para ${member.name.split(' ')[0]}!`);
       }
-    } else {
-      window.open(`mailto:${member.email}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`, '_blank');
+      return;
     }
+
+    const { body, subject } = getNotificationMessage(taskData.title, taskData.priority, taskData.deadline, taskData.assignee);
+    window.open(`mailto:${member.email}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`, '_blank');
   };
 
   const handleAddTask = async () => {
-    if (!newTaskData.title) return;
-
-    await addTask({
-      title: newTaskData.title,
-      assignee: newTaskData.assignee,
-      deadline: newTaskData.deadline || new Date().toISOString().split('T')[0],
-      priority: newTaskData.priority
-    });
-
+    if (!newTaskData.title.trim()) return;
     const assigneeMember = teamMembers.find(m => m.name === newTaskData.assignee);
 
     try {
-      await fetch('/agent/task-notify', {
-
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${import.meta.env.VITE_SUPABASE_ANON_KEY}` },
-        body: JSON.stringify({
-          title: newTaskData.title,
-          assignee: newTaskData.assignee,
-          assigneePhone: assigneeMember?.phone,
-          priority: newTaskData.priority,
-          deadline: newTaskData.deadline,
-          notifyWhatsapp: newTaskData.notifyWhatsapp,
-          insertCalendar: true
-        })
+      // O banco dispara a Edge Function task-notify: WhatsApp + Google Agenda saem em segundo plano
+      await addTask({
+        title: newTaskData.title.trim(),
+        assignee: newTaskData.assignee,
+        assignee_id: assigneeMember?.id,
+        notify_whatsapp: newTaskData.notifyWhatsapp,
+        deadline: newTaskData.deadline || localDay(new Date()),
+        priority: newTaskData.priority
       });
-    } catch (err) {
-      console.error("Notificação no backend falhou:", err);
+    } catch {
+      return; // addTask já avisou e desfez
     }
+
+    const firstName = newTaskData.assignee.split(' ')[0];
+    if (newTaskData.notifyWhatsapp && !assigneeMember?.phone) toast.error(`${firstName} não tem telefone no perfil: sem WhatsApp.`);
+    toast.success(`Tarefa salva · Google Agenda${newTaskData.notifyWhatsapp ? ' e WhatsApp' : ''} de ${firstName} em instantes`);
 
     if (newTaskData.notifyEmail) {
       handleNotify('email', {
@@ -204,9 +184,9 @@ const Tasks: React.FC = () => {
           {daysArray.map((date, idx) => {
             if (!date) return <div key={`empty-${idx}`} className="bg-[#0c0c0e] min-h-[80px] md:h-32"></div>;
 
-            const dateStr = date.toISOString().split('T')[0];
+            const dateStr = localDay(date);
             const isToday = new Date().toDateString() === date.toDateString();
-            const dayTasks = tasks.filter(t => t.deadline === dateStr);
+            const dayTasks = tasks.filter(t => t.deadline?.slice(0, 10) === dateStr);
 
             return (
               <div key={idx} className={`bg-[#0c0c0e] min-h-[80px] md:h-32 p-1 md:p-2 hover:bg-zinc-900/50 transition-colors border-t border-transparent relative group ${isToday ? 'bg-zinc-900/30' : ''}`}>
@@ -341,7 +321,7 @@ const Tasks: React.FC = () => {
                       </div>
                       <div className="flex items-center gap-3 text-xs text-slate-400 mt-2 md:mt-1 flex-wrap">
                         <span className="flex items-center gap-1 bg-white/5 px-2 py-1 rounded"><User size={12} /> {task.assignee.split(' ')[0]}</span>
-                        <span className="flex items-center gap-1 bg-white/5 px-2 py-1 rounded"><Clock size={12} /> {task.deadline ? new Date(task.deadline).toLocaleDateString('pt-BR') : 'Sem prazo'}</span>
+                        <span className="flex items-center gap-1 bg-white/5 px-2 py-1 rounded"><Clock size={12} /> {formatDay(task.deadline)}</span>
                         <span className={`flex items-center gap-1 px-2 py-1 rounded text-[10px] font-bold ${task.priority === 'High' ? 'bg-red-500/20 text-red-400' :
                             task.priority === 'Medium' ? 'bg-yellow-500/20 text-yellow-400' :
                               'bg-blue-500/20 text-blue-400'

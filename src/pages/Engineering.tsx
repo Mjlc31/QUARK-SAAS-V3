@@ -12,7 +12,7 @@ import toast from 'react-hot-toast';
 import { whatsappUrl, formatPhone } from '../lib/format';
 
 export default function EngineeringNew() {
-  const { data: activeTrackings, isLoading } = useActiveProjectsTracking();
+  const { data: activeTrackings, isLoading, isError, refetch } = useActiveProjectsTracking();
   const advancePhase = useAdvancePhase();
   const [selectedTracking, setSelectedTracking] = useState<any>(null);
 
@@ -24,9 +24,23 @@ export default function EngineeringNew() {
     );
   }
 
-  const handleAdvance = async (tracking: any) => {
+  if (isError) {
+    return (
+      <div className="flex h-full flex-col items-center justify-center gap-4 p-8 text-center">
+        <p className="text-sm text-red-400">Não foi possível carregar o acompanhamento de obras.</p>
+        <button
+          onClick={() => refetch()}
+          className="px-4 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-xs font-semibold text-white transition"
+        >
+          Tentar novamente
+        </button>
+      </div>
+    );
+  }
+
+  const handleAdvance = async (tracking: any): Promise<boolean> => {
     const config = SOLAR_PROJECT_PHASES.find((c) => c.id === tracking.phase);
-    if (!config?.next) return;
+    if (!config?.next) return false;
 
     const nextConfig = SOLAR_PROJECT_PHASES.find((c) => c.id === config.next);
 
@@ -40,8 +54,10 @@ export default function EngineeringNew() {
         notes: nextConfig?.description,
       });
       toast.success(`Obra avançada para: ${nextConfig?.shortLabel || nextConfig?.label}!`);
+      return true;
     } catch (err: any) {
-      toast.error('Erro ao avançar fase: ' + (err.message || err));
+      toast.error('Erro ao avançar fase: ' + (err?.message || String(err ?? 'Erro desconhecido')));
+      return false;
     }
   };
 
@@ -94,7 +110,7 @@ export default function EngineeringNew() {
                       return (
                         <div 
                           key={tracking.id}
-                          className="group relative cursor-pointer rounded-xl border border-white/5 bg-zinc-850 p-4 transition-all hover:border-lime-500/40 hover:bg-zinc-800/80 shadow-sm"
+                          className="group relative cursor-pointer rounded-xl border border-white/5 bg-zinc-900/90 p-4 transition-all hover:border-lime-500/40 hover:bg-zinc-800/80 shadow-sm"
                           onClick={() => setSelectedTracking({ ...tracking, clientName, title, power, phone })}
                         >
                           <div className="mb-2">
@@ -240,16 +256,18 @@ export default function EngineeringNew() {
                 Fechar
               </button>
 
-              <button
-                onClick={async () => {
-                  await handleAdvance(selectedTracking);
-                  setSelectedTracking(null);
-                }}
-                disabled={advancePhase.isPending}
-                className="px-5 py-2.5 bg-lime-500 hover:bg-lime-400 text-zinc-950 font-bold rounded-xl text-xs transition-all flex items-center gap-1.5 shadow-lg shadow-lime-500/20"
-              >
-                Avançar Obra <ArrowRight className="w-3.5 h-3.5" />
-              </button>
+              {SOLAR_PROJECT_PHASES.find((c) => c.id === selectedTracking.phase)?.next && (
+                <button
+                  onClick={async () => {
+                    const ok = await handleAdvance(selectedTracking);
+                    if (ok) setSelectedTracking(null);
+                  }}
+                  disabled={advancePhase.isPending}
+                  className="px-5 py-2.5 bg-lime-500 hover:bg-lime-400 text-zinc-950 font-bold rounded-xl text-xs transition-all flex items-center gap-1.5 shadow-lg shadow-lime-500/20"
+                >
+                  Avançar Obra <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              )}
             </div>
           </div>
         </div>

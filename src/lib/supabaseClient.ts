@@ -7,9 +7,12 @@ const envKey = import.meta.env?.VITE_SUPABASE_ANON_KEY;
 const FALLBACK_URL = 'https://sumydaewtszecrvdgoku.supabase.co';
 const FALLBACK_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InN1bXlkYWV3dHN6ZWNydmRnb2t1Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3Njg4NDgxNTQsImV4cCI6MjA4NDQyNDE1NH0.2eP2iBsyq6q-zuhaL0zVFgjSmxkJgfZC8qbx5Q9QTso';
 
-const isJwtKey = (k?: string) => typeof k === 'string' && k.startsWith('eyJ');
-export const finalUrl = (envUrl && envUrl.length > 5) ? envUrl : FALLBACK_URL;
-export const finalKey = (envKey && isJwtKey(envKey)) ? envKey : FALLBACK_KEY;
+const isValidSupabaseKey = (k?: string) => {
+  const trimmed = typeof k === 'string' ? k.trim() : '';
+  return trimmed.startsWith('eyJ') || trimmed.startsWith('sb_publishable_');
+};
+export const finalUrl = (envUrl && envUrl.trim().length > 5) ? envUrl.trim() : FALLBACK_URL;
+export const finalKey = isValidSupabaseKey(envKey) ? envKey!.trim() : FALLBACK_KEY;
 
 // Detect localStorage availability (some mobile browsers in private mode block it)
 const isLocalStorageAvailable = (() => {
@@ -47,59 +50,119 @@ console.log(
   'background: #84cc16; color: black; padding: 2px 6px; border-radius: 4px; font-weight: bold;'
 );
 
+// Mutex em memória por chave de lock: evita deadlock do navigator.locks em SPA/Vite
+// e serializa refreshes concorrentes para não disparar Refresh Token Reuse Detection.
+const lockQueues = new Map<string, Promise<unknown>>();
+const inMemoryLock = async <R>(name: string, acquireTimeout: number, fn: () => Promise<R>): Promise<R> => {
+  const prev = lockQueues.get(name) ?? Promise.resolve();
+  let release!: () => void;
+  const current = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  lockQueues.set(name, current);
+
+  try {
+    const waitMs = acquireTimeout > 0 ? acquireTimeout : 10_000;
+    await Promise.race([
+      prev.catch(() => {}),
+      new Promise<void>((resolve) => setTimeout(resolve, waitMs)),
+    ]);
+    return await fn();
+  } finally {
+    release();
+    if (lockQueues.get(name) === current) {
+      lockQueues.delete(name);
+    }
+  }
+};
+
+let inflightRefresh: Promise<string | null> | null = null;
+
+/** Renova o JWT em voo único (single-flight) para evitar múltiplas chamadas simultâneas ao /auth/v1/token. */
+export async function refreshSessionSingleFlight(): Promise<string | null> {
+  if (!inflightRefresh) {
+    inflightRefresh = (async () => {
+      try {
+        const { data, error } = await supabase.auth.refreshSession();
+        if (error || !data.session?.access_token) return null;
+        return data.session.access_token;
+      } catch {
+        return null;
+      } finally {
+        inflightRefresh = null;
+      }
+    })();
+  }
+  return inflightRefresh;
+}
+
+function clearCorruptedAuthStorage(notifyExpired: boolean) {
+  try {
+    safeStorage.removeItem('quark-auth-token');
+    safeStorage.removeItem('sb-sumydaewtszecrvdgoku-auth-token');
+  } catch (_) {}
+  if (notifyExpired && typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('quark:auth-expired'));
+  }
+}
+
 /**
  * Fetch resiliente para sessões expiradas/corrompidas:
- * Se uma chamada receber 401/400 por JWT expirado ou inválido, limpa os tokens
- * corrompidos e notifica o AuthContext via evento "quark:auth-expired" para
- * exigir reautenticação sem deixar o app em estado zumbi.
+ * - Em JWT expirado (401/PGRST301), renova a sessão uma única vez e refaz a requisição (inclusive escritas/RPCs).
+ * - Se o refresh token falhar em definitivo, limpa os tokens corrompidos e notifica via "quark:auth-expired".
  */
 const authRecoveryFetch: typeof fetch = async (input, init) => {
-  const res = await fetch(input, init);
-  if (res.status === 401 || res.status === 400) {
+  const urlStr = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+  const isAuthEndpoint = urlStr.includes('/auth/v1/');
+  let retryInput: RequestInfo | URL = input;
+  if (input instanceof Request) {
     try {
-      const clone = res.clone();
-      const text = await clone.text();
-      const isAuthProblem =
-        text.includes('JWT expired') ||
-        text.includes('invalid JWT') ||
-        text.includes('PGRST301') ||
-        text.includes('Refresh Token Not Found') ||
-        text.includes('invalid_grant');
-
-      if (isAuthProblem) {
-        const headers = new Headers(init?.headers);
-        const authHeader = headers.get('Authorization') || '';
-        const hadUserToken = Boolean(authHeader && !authHeader.endsWith(finalKey));
-        const method = (init?.method || 'GET').toUpperCase();
-        const isWriteOp = method !== 'GET' && method !== 'HEAD';
-        const isPermanentTokenFailure =
-          text.includes('Refresh Token Not Found') ||
-          text.includes('invalid_grant') ||
-          text.includes('invalid JWT');
-
-        console.warn('⚠️ [Supabase] Sessão expirada ou token inválido detectado.');
-        // Só apaga o armazenamento quando o refresh token / assinatura for inválido em definitivo;
-        // em simples JWT expired (1h), preserva o refresh_token para permitir refreshSession().
-        if (isPermanentTokenFailure) {
-          try {
-            safeStorage.removeItem('quark-auth-token');
-            safeStorage.removeItem('sb-sumydaewtszecrvdgoku-auth-token');
-          } catch (_) {}
-          if (hadUserToken && typeof window !== 'undefined') {
-            window.dispatchEvent(new CustomEvent('quark:auth-expired'));
-          }
-        }
-
-        // Só reexecuta como anon em leituras públicas; em escritas ou RPCs privadas
-        // propaga o 401 para o editor renovar a sessão ou abrir reautenticação.
-        if (!isWriteOp && !hadUserToken && init?.headers) {
-          headers.set('apikey', finalKey);
-          headers.set('Authorization', `Bearer ${finalKey}`);
-          return fetch(input, { ...init, headers });
-        }
-      }
+      retryInput = input.clone();
     } catch (_) {}
   }
+
+  const res = await fetch(input, init);
+  if (res.status !== 401 && res.status !== 400) return res;
+
+  try {
+    const text = await res.clone().text();
+    const isJwtExpired = text.includes('JWT expired') || text.includes('PGRST301');
+    const isPermanentTokenFailure =
+      text.includes('Refresh Token Not Found') ||
+      text.includes('invalid_grant') ||
+      text.includes('invalid JWT');
+
+    if (!isJwtExpired && !isPermanentTokenFailure) return res;
+
+    const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
+    const authHeader = headers.get('Authorization') || '';
+    const hadUserToken = Boolean(authHeader && !authHeader.endsWith(finalKey));
+    const method = (init?.method || (input instanceof Request ? input.method : 'GET')).toUpperCase();
+    const isWriteOp = method !== 'GET' && method !== 'HEAD';
+
+    console.warn('⚠️ [Supabase] Sessão expirada ou token inválido detectado.');
+
+    if (isPermanentTokenFailure) {
+      clearCorruptedAuthStorage(hadUserToken || isAuthEndpoint);
+    } else if (!isAuthEndpoint && hadUserToken) {
+      // JWT expirou (1h): tenta refresh em voo único e reenvia a requisição com o novo token
+      const freshToken = await refreshSessionSingleFlight();
+      if (freshToken) {
+        headers.set('Authorization', `Bearer ${freshToken}`);
+        return fetch(retryInput, { ...init, headers });
+      }
+      clearCorruptedAuthStorage(true);
+    }
+
+    // Só reexecuta como anon em leituras públicas; em escritas ou RPCs privadas
+    // propaga o 401 para o editor renovar a sessão ou abrir reautenticação.
+    if (!isAuthEndpoint && !isWriteOp && !hadUserToken) {
+      headers.set('apikey', finalKey);
+      headers.set('Authorization', `Bearer ${finalKey}`);
+      return fetch(retryInput, { ...init, headers });
+    }
+  } catch (_) {}
+
   return res;
 };
 
@@ -111,10 +174,7 @@ export const supabase = createClient(finalUrl, finalKey, {
     storage: safeStorage,
     flowType: 'implicit',
     storageKey: 'quark-auth-token',
-    // Previne deadlock com Web Locks API (navigator.locks) comum em SPA/Vite
-    lock: async (_name: string, _acquireTimeout: number, fn: () => Promise<any>) => {
-      return await fn();
-    },
+    lock: inMemoryLock,
   },
   global: {
     fetch: authRecoveryFetch,

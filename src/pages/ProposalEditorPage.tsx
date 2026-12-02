@@ -4,7 +4,7 @@ import { ProposalEditor } from "@/components/proposal/editor";
 import { SaveEditor } from "@/components/save/editor";
 import { productOf } from "@/lib/constants";
 import { Empty } from "@/components/ui";
-import { must, useLive } from "@/lib/live";
+import { useLive } from "@/lib/live";
 import { supabase } from "@/lib/supabase/client";
 import type { Proposal } from "@/lib/types";
 

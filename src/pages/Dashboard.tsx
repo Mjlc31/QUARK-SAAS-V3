@@ -44,7 +44,7 @@ async function loadDashboardEngineering(): Promise<EngineeringStats> {
   } catch (err) {
     console.warn('[Dashboard] Erro ao carregar estatísticas de obras:', err);
   }
-  return { inProgress: 7, completed: 55 };
+  return { inProgress: 0, completed: 0 };
 }
 
 async function loadDashboardCrm(): Promise<Opportunity[]> {
@@ -111,6 +111,7 @@ async function loadDashboardCrm(): Promise<Opportunity[]> {
 
 /** Inline SVG sparkline for KPI cards */
 const Sparkline: React.FC<{ data: number[]; color?: string }> = ({ data, color = '#a3e635' }) => {
+  const gradId = React.useId();
   if (data.length < 2) return null;
   const max = Math.max(...data);
   const min = Math.min(...data);
@@ -123,14 +124,14 @@ const Sparkline: React.FC<{ data: number[]; color?: string }> = ({ data, color =
   return (
     <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} className="opacity-60 group-hover:opacity-100 transition-opacity duration-200">
       <defs>
-        <linearGradient id={`sparkGrad-${color.replace('#','')}`} x1="0" y1="0" x2="0" y2="1">
+        <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
           <stop offset="0%" stopColor={color} stopOpacity="0.3" />
           <stop offset="100%" stopColor={color} stopOpacity="0" />
         </linearGradient>
       </defs>
       <polygon
         points={`0,${h} ${points} ${w},${h}`}
-        fill={`url(#sparkGrad-${color.replace('#','')})`}
+        fill={`url(#${gradId})`}
       />
       <polyline
         points={points}
@@ -144,11 +145,18 @@ const Sparkline: React.FC<{ data: number[]; color?: string }> = ({ data, color =
   );
 };
 
+const STAT_COLOR_CLASS: Record<string, string> = {
+  lime: 'text-lime-400',
+  blue: 'text-blue-400',
+  purple: 'text-purple-400',
+  orange: 'text-orange-400',
+};
+
 const StatCard: React.FC<{ title: string; value: string; icon: any; trend: string; subtext: string; color?: string; sparkData?: number[] }> = 
   ({ title, value, icon: Icon, trend, subtext, color = 'lime', sparkData }) => (
   <div className="glass-panel p-5 sm:p-6 rounded-2xl relative overflow-hidden group hover:border-zinc-700/80 hover:scale-[1.01] transition-all duration-200 ease-out">
     <div className="flex justify-between items-start mb-4 sm:mb-6">
-      <div className={`p-2.5 sm:p-3 bg-zinc-900/80 rounded-xl border border-white/5 text-${color === 'lime' ? 'lime-400' : color === 'blue' ? 'blue-400' : color === 'purple' ? 'purple-400' : 'orange-400'}`}>
+      <div className={`p-2.5 sm:p-3 bg-zinc-900/80 rounded-xl border border-white/5 ${STAT_COLOR_CLASS[color] ?? 'text-orange-400'}`}>
         <Icon size={18} strokeWidth={2.5} />
       </div>
       <div className="flex items-center gap-2">
@@ -213,7 +221,7 @@ const Dashboard: React.FC = () => {
       const opp = e.detail;
       if (!opp || !opp.id) return;
       setRemoteOpps(prev => {
-        if (!prev) return [opp];
+        if (!Array.isArray(prev)) return [opp];
         const idx = prev.findIndex(o => o.id === opp.id);
         if (idx >= 0) {
           const updated = [...prev];
@@ -249,7 +257,7 @@ const Dashboard: React.FC = () => {
           return {
             id: o.id,
             name: oppName || 'Sem nome',
-            value: Number(o.amount || (o as any).value || (o as any).contract_value || 0),
+            value: Number(o.amount || (o as any).value || (o as any).contract_value || 0) || 0,
             stage,
             rawStatus: o.status,
             createdAt: o.created_at || (o as any).updated_at || new Date().toISOString(),
@@ -257,8 +265,8 @@ const Dashboard: React.FC = () => {
             city: o.city || 'Maceió',
             source: o.source || 'Indicação',
             lossReason: o.loss_reason || null,
-            systemPower: Number((o as any).system_power || 0),
-            consumptionKwh: Number((o as any).consumption_kwh || 0)
+            systemPower: Number((o as any).system_power || 0) || 0,
+            consumptionKwh: Number((o as any).consumption_kwh || 0) || 0
           };
         });
     }
@@ -713,15 +721,15 @@ const Dashboard: React.FC = () => {
         />
         <StatCard 
           title="Obras em Andamento" 
-          value={`${engineeringStats?.inProgress ?? 7} usinas`} 
+          value={`${engineeringStats?.inProgress ?? 0} usinas`} 
           icon={HardHat} 
           trend="Operações" 
-          subtext={`${engineeringStats?.completed ?? 55} usinas conectadas`} 
+          subtext={`${engineeringStats?.completed ?? 0} usinas conectadas`} 
           color="orange" 
         />
 
         {/* Row 2: Main Chart (Span 2) + Activity Feed (Span 1) */}
-        <div className="lg:col-span-2 glass-panel p-6 rounded-2xl border border-white/5">
+        <div className="col-span-2 lg:col-span-2 glass-panel p-6 rounded-2xl border border-white/5">
           <div className="flex justify-between items-center mb-6">
              <div>
                <h3 className="text-lg font-bold text-white tracking-tight">Performance Financeira</h3>
@@ -758,7 +766,7 @@ const Dashboard: React.FC = () => {
         </div>
 
         {/* Live Activity Feed */}
-        <div className="glass-panel p-6 rounded-2xl border border-white/5 flex flex-col">
+        <div className="col-span-2 lg:col-span-1 glass-panel p-6 rounded-2xl border border-white/5 flex flex-col">
           <div className="flex items-center justify-between mb-6">
             <h3 className="text-sm font-bold text-white flex items-center gap-2">
               <div className="w-2 h-2 bg-red-500 rounded-full animate-pulse"></div>
@@ -785,7 +793,7 @@ const Dashboard: React.FC = () => {
         </div>
 
         {/* Row 3: Funnel & Sources */}
-        <div className="glass-panel p-6 rounded-2xl border border-white/5 flex flex-col">
+        <div className="col-span-2 lg:col-span-1 glass-panel p-6 rounded-2xl border border-white/5 flex flex-col">
           <div className="flex justify-between items-center mb-6">
             <h3 className="font-bold text-white tracking-tight">Funil de Vendas</h3>
             <span className="text-xs text-zinc-500">Conversão de Etapas</span>
@@ -809,7 +817,7 @@ const Dashboard: React.FC = () => {
           </div>
         </div>
 
-        <div className="glass-panel p-6 rounded-2xl border border-white/5 flex flex-col">
+        <div className="col-span-2 lg:col-span-1 glass-panel p-6 rounded-2xl border border-white/5 flex flex-col">
           <div className="flex justify-between items-center mb-6">
             <h3 className="font-bold text-white tracking-tight">Canais de Aquisição</h3>
             <span className="text-xs text-zinc-500">Origem (Fechados)</span>
@@ -831,7 +839,7 @@ const Dashboard: React.FC = () => {
           </div>
         </div>
 
-        <div className="glass-panel p-6 rounded-2xl border border-white/5 flex flex-col">
+        <div className="col-span-2 lg:col-span-1 glass-panel p-6 rounded-2xl border border-white/5 flex flex-col">
           <div className="flex justify-between items-center mb-6">
             <h3 className="font-bold text-white tracking-tight">Motivos de Perda</h3>
             <span className="text-xs text-zinc-500">Análise (Lost)</span>
@@ -854,7 +862,7 @@ const Dashboard: React.FC = () => {
         </div>
 
         {/* Progresso de Meta */}
-        <div className="md:col-span-1 lg:col-span-2 glass-panel p-6 rounded-2xl border border-white/5">
+        <div className="col-span-2 md:col-span-2 lg:col-span-2 glass-panel p-6 rounded-2xl border border-white/5">
            <div className="flex justify-between items-center mb-6">
               <h3 className="font-bold text-white tracking-tight">Progresso da Meta Mensal</h3>
               <ArrowUpRight size={18} className="text-zinc-500" />

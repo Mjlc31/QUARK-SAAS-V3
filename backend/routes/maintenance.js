@@ -88,17 +88,6 @@ router.post('/alert-batch', requireTeam, async (req, res) => {
       }
     }
 
-    // Se nenhum intelligence foi encontrado, busca diretamente os primeiros clientes ativos para fallback seguro
-    if (targetIntelligenceIds.size === 0) {
-      const { data: allIntel } = await supabase
-        .from('client_intelligence')
-        .select('id')
-        .limit(10);
-      if (allIntel) {
-        allIntel.forEach((row) => targetIntelligenceIds.add(row.id));
-      }
-    }
-
     const idList = Array.from(targetIntelligenceIds);
     if (idList.length === 0) {
       return res.status(400).json({

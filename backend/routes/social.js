@@ -1,4 +1,5 @@
 import express from 'express';
+import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -319,8 +320,15 @@ router.get('/callback/instagram', async (req, res) => {
     let fromUrl = '/social-studio';
     if (state) {
       try {
-        const decoded = JSON.parse(Buffer.from(state, 'base64').toString('utf8'));
-        if (decoded.from) fromUrl = decoded.from;
+        const decoded = JSON.parse(Buffer.from(String(state), 'base64').toString('utf8'));
+        if (
+          typeof decoded?.from === 'string' &&
+          decoded.from.startsWith('/') &&
+          !decoded.from.startsWith('//') &&
+          !/[\\"'<>]/.test(decoded.from)
+        ) {
+          fromUrl = decoded.from;
+        }
       } catch (_) {}
     }
 
@@ -341,6 +349,7 @@ router.get('/callback/instagram', async (req, res) => {
 
     // 1. Troca o code por Short-Lived Access Token
     const tokenResp = await axios.get('https://graph.facebook.com/v19.0/oauth/access_token', {
+      timeout: 15000,
       params: {
         client_id: appId,
         client_secret: appSecret,
@@ -356,6 +365,7 @@ router.get('/callback/instagram', async (req, res) => {
 
     // 2. Troca por Long-Lived Token (Válido por 60 dias)
     const longLivedResp = await axios.get('https://graph.facebook.com/v19.0/oauth/access_token', {
+      timeout: 15000,
       params: {
         grant_type: 'fb_exchange_token',
         client_id: appId,
@@ -370,6 +380,7 @@ router.get('/callback/instagram', async (req, res) => {
 
     // 3. Descobre a conta de Instagram conectada à página do Facebook
     const accountsResp = await axios.get('https://graph.facebook.com/v19.0/me/accounts', {
+      timeout: 15000,
       params: {
         fields: 'id,name,access_token,instagram_business_account{id,username,name,profile_picture_url,followers_count,media_count}',
         access_token: longLivedToken
@@ -457,7 +468,8 @@ router.get('/callback/instagram', async (req, res) => {
     } catch (_) {}
 
     const sep = fromUrl.includes('?') ? '&' : '?';
-    const redirectUrl = `${fromUrl}${sep}connected=success&username=${targetAccount.username}`;
+    const safeUsername = String(targetAccount.username || '').replace(/[^a-zA-Z0-9._-]/g, '');
+    const redirectUrl = `${fromUrl}${sep}connected=success&username=${encodeURIComponent(safeUsername)}`;
 
     return res.send(`
       <!DOCTYPE html>
@@ -474,17 +486,19 @@ router.get('/callback/instagram', async (req, res) => {
       </head>
       <body>
         <div class="card">
-          <h2>🎉 @${targetAccount.username} Conectado!</h2>
+          <h2>🎉 @${safeUsername} Conectado!</h2>
           <p>Conexão com a Meta Graph API estabelecida com sucesso. Retornando ao Quark Social Studio...</p>
         </div>
         <script>
+          const safeUser = ${JSON.stringify(safeUsername)};
+          const safeRedirect = ${JSON.stringify(redirectUrl)};
           if (window.opener) {
             try {
-              window.opener.postMessage({ type: 'META_AUTH_SUCCESS', username: '${targetAccount.username}' }, '*');
+              window.opener.postMessage({ type: 'META_AUTH_SUCCESS', username: safeUser }, window.location.origin);
             } catch (e) {}
             setTimeout(() => window.close(), 1000);
           } else {
-            window.location.href = '${redirectUrl}';
+            window.location.href = safeRedirect;
           }
         </script>
       </body>
@@ -500,13 +514,21 @@ router.get('/callback/instagram', async (req, res) => {
 router.post('/upload-media', async (req, res) => {
   try {
     const { file_data, filename = 'video.mp4', mime_type = 'video/mp4' } = req.body;
-    if (!file_data) {
+    const allowedMimes = new Set(['video/mp4', 'video/quicktime', 'image/jpeg', 'image/png', 'image/webp']);
+    const cleanMime = String(mime_type).toLowerCase().trim();
+    if (!file_data || typeof file_data !== 'string') {
       return res.status(400).json({ success: false, error: 'Dados do arquivo de vídeo ausentes.' });
+    }
+    if (!allowedMimes.has(cleanMime)) {
+      return res.status(400).json({ success: false, error: 'Tipo de mídia não suportado.' });
     }
 
     const base64Data = file_data.replace(/^data:[^;]+;base64,/, '');
     const buffer = Buffer.from(base64Data, 'base64');
-    const cleanFilename = `${Date.now()}_${filename.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
+    if (buffer.length > 50 * 1024 * 1024) {
+      return res.status(413).json({ success: false, error: 'Arquivo excede o limite de 50 MB.' });
+    }
+    const cleanFilename = `${Date.now()}_${String(filename).replace(/[^a-zA-Z0-9._-]/g, '_')}`;
 
     let publicUrl = null;
 
@@ -603,8 +625,21 @@ router.get('/webhook', (req, res) => {
 });
 
 router.post('/webhook', (req, res) => {
+  const appSecret = process.env.META_APP_SECRET || process.env.FACEBOOK_APP_SECRET;
+  const sigHeader = req.get('x-hub-signature-256');
+  if (appSecret) {
+    if (!sigHeader || !req.rawBody) {
+      return res.status(401).send('Missing signature');
+    }
+    const expected = 'sha256=' + crypto.createHmac('sha256', appSecret).update(req.rawBody).digest('hex');
+    const a = Buffer.from(sigHeader);
+    const b = Buffer.from(expected);
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+      return res.status(403).send('Invalid signature');
+    }
+  }
   const body = req.body;
-  console.log('[MetaWebhook] Evento recebido da Meta:', JSON.stringify(body));
+  console.log('[MetaWebhook] Evento recebido da Meta');
   const io = req.app.get('io');
   if (io) {
     io.emit('social_meta_event', body);

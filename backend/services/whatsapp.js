@@ -3,7 +3,7 @@ import crypto from 'crypto';
 import { supabase } from './supabase.js';
 
 const EVOLUTION_API_URL = process.env.EVOLUTION_API_URL || 'http://localhost:8082';
-const EVOLUTION_API_KEY = process.env.EVOLUTION_API_KEY || 'quark_senha_secreta_123';
+const EVOLUTION_API_KEY = process.env.EVOLUTION_API_KEY || '';
 const INSTANCE_NAME = process.env.EVOLUTION_INSTANCE_NAME || 'quark';
 
 export const evoClient = axios.create({
