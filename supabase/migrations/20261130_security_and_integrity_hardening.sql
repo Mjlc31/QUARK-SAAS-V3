@@ -197,18 +197,8 @@ BEGIN
   ORDER BY created_at DESC LIMIT 1;
 
   IF FOUND THEN
-    IF new_lead.created_at > now() - interval '15 minutes' THEN
-      RETURN to_jsonb(new_lead) || jsonb_build_object('duplicate', true);
-    END IF;
-
-    UPDATE public.opportunities SET
-      temperature = 'quente',
-      notes = left(concat_ws(E'\n\n', nullif(notes, ''), '--- Nova Interação ---', nullif(trim(p ->> 'notes'), '')), 6000),
-      updated_at = NOW()
-    WHERE id = new_lead.id
-    RETURNING * INTO new_lead;
-
-    RETURN to_jsonb(new_lead) || jsonb_build_object('duplicate', true, 'updated', true);
+    -- Não expõe dados pessoais (PII) nem altera notas/temperatura de leads existentes via anon.
+    RETURN jsonb_build_object('id', new_lead.id, 'duplicate', true, 'updated', false);
   END IF;
 
   INSERT INTO public.opportunities (title, phone, email, city, address, avg_bill, consumption_kwh, source, notes, segment, roof_type, connection_type, temperature, user_id, status)
@@ -230,9 +220,12 @@ BEGIN
     'Lead'
   ) RETURNING * INTO new_lead;
 
-  RETURN to_jsonb(new_lead) || jsonb_build_object('duplicate', false, 'created', true);
+  RETURN jsonb_build_object('id', new_lead.id, 'duplicate', false, 'created', true);
 END;
 $$;
+
+REVOKE ALL ON FUNCTION public.create_crm_lead(jsonb) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.create_crm_lead(jsonb) TO anon, authenticated, service_role;
 
 -- 8. Blindar set_client_tracking_phase e integrar crédito automático de Quark Points
 CREATE OR REPLACE FUNCTION public.set_client_tracking_phase(p_client_id uuid, p_phase text, p_phase_label text, p_notes text DEFAULT NULL::text)
@@ -413,3 +406,23 @@ BEGIN
     ORDER BY started_at ASC;
 END;
 $$;
+
+-- 10. Defesa em profundidade: REVOKE/GRANT explícitos nas RPCs SECURITY DEFINER
+REVOKE ALL ON FUNCTION public.get_webhook_url() FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.get_webhook_url() TO authenticated, service_role;
+
+REVOKE ALL ON FUNCTION public.set_client_tracking_phase(uuid, text, text, text) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.set_client_tracking_phase(uuid, text, text, text) TO authenticated, service_role;
+
+REVOKE ALL ON FUNCTION public.get_or_create_client_tracking(uuid) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.get_or_create_client_tracking(uuid) TO authenticated, service_role;
+
+/*
+-- ROLLBACK:
+-- Restaurar definições anteriores de is_member(), get_webhook_url(), get_proposals(integer),
+-- get_proposal_by_id(text), accept_public_proposal(text, text), create_crm_lead(jsonb),
+-- set_client_tracking_phase(uuid, text, text, text) e get_or_create_client_tracking(uuid)
+-- a partir do snapshot pg_get_functiondef capturado antes da aplicação.
+DROP POLICY IF EXISTS "settings_team_all" ON public.settings;
+DROP POLICY IF EXISTS "proposal_events_team_read" ON public.proposal_events;
+*/

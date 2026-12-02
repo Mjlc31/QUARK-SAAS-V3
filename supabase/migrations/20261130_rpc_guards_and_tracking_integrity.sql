@@ -553,3 +553,14 @@ WHERE ps.opportunity_id = o.id
 -- enquanto a proposta aceita #67 (4420708c-5c89-418a-89cd-09f899371db8) tem final_price = 14859.28.
 -- Se desejar alinhar o valor da oportunidade ao valor aceito, execute manualmente após validação financeira:
 -- UPDATE public.opportunities SET amount = 14859.28, updated_at = NOW() WHERE id = '7b464af5-3c68-4db2-850d-0129c656b4a3';
+
+/*
+-- ROLLBACK:
+DROP INDEX IF EXISTS public.uq_project_tracking_active_client_phase;
+DROP INDEX IF EXISTS public.uq_project_tracking_one_current;
+-- Restaurar save_proposal(jsonb), save_opportunity(jsonb) e duplicate_proposal(text, uuid)
+-- a partir do snapshot pg_get_functiondef capturado antes da aplicação.
+-- Para reverter soft-deletes feitos na janela de aplicação:
+-- UPDATE public.project_tracking SET deleted_at = NULL WHERE deleted_at >= '<inicio_janela>';
+-- UPDATE public.prolabore_settlements SET deleted_at = NULL WHERE deleted_at >= '<inicio_janela>';
+*/

@@ -84,3 +84,9 @@ BEGIN
     EXECUTE format('REVOKE TRUNCATE ON public.%I FROM anon, authenticated', t);
   END LOOP;
 END $$;
+
+/*
+-- ROLLBACK:
+-- Restaurar sync_tasks_jsonb() e xp_on_task() a partir do snapshot pg_get_functiondef pré-aplicação.
+-- Caso necessário restaurar TRUNCATE: GRANT TRUNCATE ON public.<tabela> TO authenticated;
+*/
