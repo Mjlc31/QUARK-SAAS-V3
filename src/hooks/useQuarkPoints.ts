@@ -158,7 +158,7 @@ export function useQuarkPoints(clientId?: string | null) {
       }
 
       // 3. Mescla com dados do cache local (offline-first)
-      let localBalance = 1000; // Padrão de boas-vindas
+      let localBalance = 0;
       try {
         const cachedPoints = localStorage.getItem(`quark_client_points_${clientId}`);
         if (cachedPoints !== null) {

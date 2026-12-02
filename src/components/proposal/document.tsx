@@ -81,7 +81,7 @@ export function ProposalDocument({ data, token }: { data: PublicProposal; token:
   const show = s.proposal.sections;
   const firstName = data.lead.name.split(" ")[0];
   const hasBill = energy.monthlyBillBefore > 0;
-  const expired = !!data.proposal.valid_until && new Date(`${data.proposal.valid_until}T23:59:59`) < new Date() && !accepted;
+  const expired = !!data.proposal.valid_until && new Date(`${String(data.proposal.valid_until).slice(0, 10)}T23:59:59`) < new Date() && !accepted;
   const location = [data.lead.address, [data.lead.city, data.lead.state].filter(Boolean).join(" – ")].filter(Boolean).join(" · ");
   const contactPhone = s.whatsapp || s.phone || data.seller?.phone || "";
   const waText = `Olá! Estou analisando a proposta nº ${data.proposal.number} de energia solar e gostaria de conversar.`;

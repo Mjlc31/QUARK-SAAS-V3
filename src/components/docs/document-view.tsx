@@ -89,7 +89,7 @@ export function DocumentView({
           <ul className="grid gap-2">
             {signed.map((s) => (
               <li key={s.role} className="border-b border-zinc-200/70 pb-2 last:border-0 last:pb-0">
-                <b className="text-zinc-800">{s.signed_name}</b> ({ROLE_LABEL[s.role] ?? s.role}) · CPF {maskDoc(s.signed_cpf)} · assinou em {fmt(s.signed_at!)} (horário de Brasília)
+                <b className="text-zinc-800">{s.signed_name}</b> ({ROLE_LABEL[s.role] ?? s.role}){s.signed_cpf ? ` · CPF ${maskDoc(s.signed_cpf)}` : ""} · assinou em {fmt(s.signed_at!)} (horário de Brasília)
                 {s.ip ? ` · IP ${s.ip}` : ""}
                 {s.content_hash && <span className="block font-mono text-[10.5px] break-all text-zinc-400">Código de verificação: {s.content_hash}</span>}
               </li>

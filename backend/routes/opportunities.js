@@ -220,10 +220,9 @@ router.put('/:id', async (req, res) => {
     list[idx] = updated;
     writeStore(list);
 
-    // Tenta atualizar todos os campos no Supabase de forma resiliente
+    // Tenta atualizar todos os campos editáveis no Supabase (omite colunas geradas como client_name)
     const updatePayload = {
       title: updated.title,
-      client_name: updated.client_name || updated.title,
       phone: updated.phone,
       email: updated.email,
       city: updated.city,

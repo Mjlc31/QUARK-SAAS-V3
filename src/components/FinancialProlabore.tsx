@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
-import { Target, DollarSign, Briefcase, ChevronRight, X, Save, PieChart as PieChartIcon, Zap, Calculator, Search, Check, RefreshCw } from 'lucide-react';
+import { Target, DollarSign, Briefcase, ChevronRight, X, Save, PieChart as PieChartIcon, Zap, Calculator, Search, Check, RefreshCw, AlertTriangle } from 'lucide-react';
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from 'recharts';
+import { toast } from 'sonner';
 import { supabase } from '../lib/supabaseClient';
 import { ProjectFinance } from '../types';
 
@@ -52,6 +53,7 @@ export const FinancialProlabore: React.FC<FinancialProlaboreProps> = ({ filterMo
     const [editingFinance, setEditingFinance] = useState<ProjectFinance | null>(null);
     const [saving, setSaving] = useState(false);
     const [savedSuccess, setSavedSuccess] = useState(false);
+    const [saveError, setSaveError] = useState<string | null>(null);
     const [search, setSearch] = useState('');
     const [periodScope, setPeriodScope] = useState<'month' | 'all'>('month');
 
@@ -60,10 +62,12 @@ export const FinancialProlabore: React.FC<FinancialProlaboreProps> = ({ filterMo
             setLoading(true);
             const savedFinances = getStoredFinances();
 
-            // 1. Tenta buscar da tabela oficial de Pró-labore (prolabore_settlements)
+            // 1. Tenta buscar da tabela oficial de Pró-labore filtrando oportunidades ativas em 'Ganho'
             const { data: dbSettlements, error: settErr } = await supabase
                 .from('prolabore_settlements')
-                .select('*')
+                .select('*, opportunities!inner(id, status, deleted_at)')
+                .eq('opportunities.status', 'Ganho')
+                .is('opportunities.deleted_at', null)
                 .is('deleted_at', null)
                 .order('contract_revenue', { ascending: false });
 
@@ -71,7 +75,7 @@ export const FinancialProlabore: React.FC<FinancialProlaboreProps> = ({ filterMo
                 const list: ProlaboreProject[] = dbSettlements.map((s: any) => ({
                     id: s.id,
                     clientId: s.opportunity_id,
-                    clientName: s.client_name,
+                    clientName: s.client_name || 'Cliente',
                     clientPhone: '',
                     city: s.city || 'Maceió',
                     systemSizeKw: Number(s.system_size_kw || 0),
@@ -85,16 +89,18 @@ export const FinancialProlabore: React.FC<FinancialProlaboreProps> = ({ filterMo
                         materialCost: Number(s.material_cost || 0),
                         signatureCost: Number(s.signature_cost || 0),
                         commissionCost: Number(s.commission_cost || 0),
-                        taxRate: Number(s.tax_rate !== undefined ? s.tax_rate : 5),
+                        taxRate: Number(s.tax_rate ?? 5),
                         modulePowerW: Number(s.module_power_w || 550),
                         moduleCount: Number(s.module_count || 0)
                     }
                 }));
 
                 setProjects(list);
-                if (list.length > 0 && !selectedId) {
-                    setSelectedId(list[0].id);
-                    setEditingFinance(list[0].finance);
+                if (list.length > 0) {
+                    setSelectedId((prev) => {
+                        if (!prev) setEditingFinance(list[0].finance);
+                        return prev || list[0].id;
+                    });
                 }
                 return;
             }
@@ -212,11 +218,11 @@ export const FinancialProlabore: React.FC<FinancialProlaboreProps> = ({ filterMo
                     taxRate: customFin.taxRate !== undefined ? customFin.taxRate : 5
                 } : {
                     revenue: rev,
-                    kitCost: Math.round(rev * 0.45),
-                    installationCost: Math.round(rev * 0.10),
+                    kitCost: Number((rev * 0.45).toFixed(2)),
+                    installationCost: Number((rev * 0.10).toFixed(2)),
                     materialCost: 0,
                     signatureCost: 0,
-                    commissionCost: Math.round(rev * 0.05),
+                    commissionCost: Number((rev * 0.05).toFixed(2)),
                     modulePowerW: 550,
                     moduleCount: modCount,
                     taxRate: 5
@@ -237,16 +243,18 @@ export const FinancialProlabore: React.FC<FinancialProlaboreProps> = ({ filterMo
             });
 
             setProjects(mergedList);
-            if (mergedList.length > 0 && !selectedId) {
-                setSelectedId(mergedList[0].id);
-                setEditingFinance(mergedList[0].finance);
+            if (mergedList.length > 0) {
+                setSelectedId((prev) => {
+                    if (!prev) setEditingFinance(mergedList[0].finance);
+                    return prev || mergedList[0].id;
+                });
             }
         } catch (err) {
             console.error('[FinancialProlabore] Erro ao carregar projetos fechados:', err);
         } finally {
             setLoading(false);
         }
-    }, [selectedId]);
+    }, []);
 
     useEffect(() => {
         loadClosedProjects();
@@ -282,7 +290,7 @@ export const FinancialProlabore: React.FC<FinancialProlaboreProps> = ({ filterMo
     const filteredProjects = useMemo(() => {
         if (!search.trim()) return scopedProjects;
         const q = search.toLowerCase();
-        return scopedProjects.filter(p => p.clientName.toLowerCase().includes(q) || p.city.toLowerCase().includes(q));
+        return scopedProjects.filter(p => (p.clientName ?? '').toLowerCase().includes(q) || (p.city ?? '').toLowerCase().includes(q));
     }, [scopedProjects, search]);
 
     const selectedProject = useMemo(() => {
@@ -293,6 +301,7 @@ export const FinancialProlabore: React.FC<FinancialProlaboreProps> = ({ filterMo
         setSelectedId(p.id);
         setEditingFinance({ ...p.finance });
         setSavedSuccess(false);
+        setSaveError(null);
     };
 
     const handleFinanceChange = (field: keyof ProjectFinance, val: string) => {
@@ -300,11 +309,14 @@ export const FinancialProlabore: React.FC<FinancialProlaboreProps> = ({ filterMo
         const num = Number(val) || 0;
         setEditingFinance(prev => prev ? { ...prev, [field]: num } : null);
         setSavedSuccess(false);
+        setSaveError(null);
     };
 
     const handleSave = async () => {
         if (!selectedId || !editingFinance) return;
         setSaving(true);
+        setSavedSuccess(false);
+        setSaveError(null);
         try {
             // 1. Salva no localStorage imediatamente
             saveStoredFinance(selectedId, editingFinance);
@@ -314,7 +326,7 @@ export const FinancialProlabore: React.FC<FinancialProlaboreProps> = ({ filterMo
 
             // 3. Tenta salvar no Supabase na tabela dedicada prolabore_settlements
             const oppId = selectedProject?.clientId || selectedId;
-            await Promise.resolve(supabase.from('prolabore_settlements').upsert({
+            const { error: settErr } = await supabase.from('prolabore_settlements').upsert({
                 opportunity_id: oppId,
                 client_name: selectedProject?.clientName || 'Cliente',
                 city: selectedProject?.city || 'Maceió',
@@ -327,9 +339,12 @@ export const FinancialProlabore: React.FC<FinancialProlaboreProps> = ({ filterMo
                 material_cost: editingFinance.materialCost || 0,
                 signature_cost: editingFinance.signatureCost || 0,
                 commission_cost: editingFinance.commissionCost || 0,
-                tax_rate: editingFinance.taxRate !== undefined ? editingFinance.taxRate : 5,
+                tax_rate: editingFinance.taxRate ?? 5,
                 updated_at: new Date().toISOString()
-            }, { onConflict: 'opportunity_id' })).catch(() => {});
+            }, { onConflict: 'opportunity_id' });
+            if (settErr) {
+                console.warn('[FinancialProlabore] Erro Supabase prolabore_settlements:', settErr.message);
+            }
 
             // Mantém compatibilidade com tabela projects
             const projToSave = {
@@ -341,16 +356,29 @@ export const FinancialProlabore: React.FC<FinancialProlaboreProps> = ({ filterMo
                 updatedAt: new Date().toISOString()
             };
 
-            await Promise.resolve(supabase.from('projects').upsert({
+            const { error: projErr } = await supabase.from('projects').upsert({
                 id: selectedId,
                 data: projToSave,
                 updated_at: new Date().toISOString()
-            })).catch(() => {});
+            });
+            if (projErr) {
+                console.warn('[FinancialProlabore] Erro Supabase projects:', projErr.message);
+            }
+
+            if (settErr || projErr) {
+                const detail = settErr?.message || projErr?.message || 'Erro ao sincronizar no Supabase';
+                setSaveError('Salvo apenas localmente — erro ao sincronizar no banco.');
+                toast.error(`Erro ao salvar no Supabase: ${detail}`);
+                return;
+            }
 
             setSavedSuccess(true);
+            toast.success('Rateio salvo no banco de dados!');
             setTimeout(() => setSavedSuccess(false), 3000);
-        } catch (e) {
+        } catch (e: any) {
             console.warn('[FinancialProlabore] Aviso ao salvar no banco:', e);
+            setSaveError('Salvo apenas localmente — falha de conexão com o banco.');
+            toast.error(`Falha ao salvar rateio: ${e?.message || 'Erro desconhecido'}`);
         } finally {
             setSaving(false);
         }
@@ -364,7 +392,7 @@ export const FinancialProlabore: React.FC<FinancialProlaboreProps> = ({ filterMo
     // Cálculos de Rateio Solar
     const kwpTotal = ((finance.modulePowerW || 550) * (finance.moduleCount || 0)) / 1000;
     const notaQK = finance.revenue - finance.kitCost;
-    const impostoValue = Math.max(0, notaQK * ((finance.taxRate || 5) / 100));
+    const impostoValue = Math.max(0, notaQK * ((finance.taxRate ?? 5) / 100));
     const lucroBruto = notaQK;
     const deductions = finance.kitCost + finance.installationCost + finance.materialCost + finance.signatureCost + finance.commissionCost + impostoValue;
     const netProfit = finance.revenue - deductions;
@@ -383,7 +411,7 @@ export const FinancialProlabore: React.FC<FinancialProlaboreProps> = ({ filterMo
         scopedProjects.forEach(p => {
             const f = p.finance;
             const nQK = f.revenue - f.kitCost;
-            const imp = Math.max(0, nQK * ((f.taxRate || 5) / 100));
+            const imp = Math.max(0, nQK * ((f.taxRate ?? 5) / 100));
             const ded = f.kitCost + f.installationCost + f.materialCost + (f.signatureCost || 0) + f.commissionCost + imp;
             const net = f.revenue - ded;
             totalRev += f.revenue;
@@ -504,7 +532,7 @@ export const FinancialProlabore: React.FC<FinancialProlaboreProps> = ({ filterMo
                                 <Briefcase size={18} className="text-lime-400" />
                                 Clientes Fechados
                             </h2>
-                            <button onClick={loadClosedProjects} title="Recarregar do CRM" className="p-1.5 hover:bg-white/5 rounded-lg text-slate-400 hover:text-white transition-colors">
+                            <button onClick={loadClosedProjects} aria-label="Recarregar do CRM" title="Recarregar do CRM" className="min-h-[36px] min-w-[36px] grid place-items-center hover:bg-white/5 rounded-lg text-slate-400 hover:text-white transition-colors">
                                 <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
                             </button>
                         </div>
@@ -546,7 +574,7 @@ export const FinancialProlabore: React.FC<FinancialProlaboreProps> = ({ filterMo
                             {filteredProjects.map((p) => {
                                 const pF = p.finance;
                                 const pNotaQK = pF.revenue - pF.kitCost;
-                                const pImp = Math.max(0, pNotaQK * ((pF.taxRate || 5) / 100));
+                                const pImp = Math.max(0, pNotaQK * ((pF.taxRate ?? 5) / 100));
                                 const pNet = pF.revenue - (pF.kitCost + pF.installationCost + pF.materialCost + (pF.signatureCost || 0) + pF.commissionCost + pImp);
                                 const isSel = selectedId === p.id;
 
@@ -598,10 +626,15 @@ export const FinancialProlabore: React.FC<FinancialProlaboreProps> = ({ filterMo
                                     {selectedProject.city} • {selectedProject.systemSizeKw.toFixed(2)} kWp • Planilha de Rateio Oficial
                                 </p>
                             </div>
-                            <div className="flex gap-2 items-center">
+                            <div className="flex gap-2 items-center flex-wrap">
                                 {savedSuccess && (
                                     <span className="text-xs text-lime-400 flex items-center gap-1 font-semibold animate-enter">
                                         <Check size={14} /> Salvo!
+                                    </span>
+                                )}
+                                {saveError && (
+                                    <span className="text-xs text-amber-400 flex items-center gap-1 font-semibold animate-enter">
+                                        <AlertTriangle size={14} /> {saveError}
                                     </span>
                                 )}
                                 <button
@@ -611,7 +644,7 @@ export const FinancialProlabore: React.FC<FinancialProlaboreProps> = ({ filterMo
                                 >
                                     <Save size={14} /> {saving ? 'Salvando...' : 'Salvar Rateio'}
                                 </button>
-                                <button onClick={() => setSelectedId(null)} className="p-2 bg-zinc-900 border border-white/10 hover:bg-zinc-800 text-slate-400 rounded-xl lg:hidden">
+                                <button onClick={() => setSelectedId(null)} aria-label="Fechar painel" className="min-h-[40px] min-w-[40px] grid place-items-center bg-zinc-900 border border-white/10 hover:bg-zinc-800 text-slate-400 rounded-xl lg:hidden">
                                     <X size={18} />
                                 </button>
                             </div>

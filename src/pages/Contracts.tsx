@@ -21,9 +21,7 @@ import {
   Sparkles,
   Check,
   Download,
-  FileDown,
-  FileText,
-  Printer
+  FileDown
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useContracts, useCreateContract, useUpdateContractStatus, useDeleteContract, type ContractRow } from '../hooks/useContracts';
@@ -131,11 +129,6 @@ export default function ContractsPage() {
 
   // Financeiro e Pagamento
   const [totalPrice, setTotalPrice] = useState(28900);
-  const [paymentMethod, setPaymentMethod] = useState<'pix' | 'cartao' | 'entrada' | 'financiamento' | 'personalizado'>('pix');
-  const [installments, setInstallments] = useState(18);
-  const [withInterest, setWithInterest] = useState(true);
-  const [entryPrice, setEntryPrice] = useState(0);
-  const [customPaymentText, setCustomPaymentText] = useState('');
   const [paymentConditionText, setPaymentConditionText] = useState('');
   const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
 
@@ -186,7 +179,7 @@ export default function ContractsPage() {
         if (!searchTerm.trim()) return true;
         const q = searchTerm.toLowerCase();
         return (
-          c.title.toLowerCase().includes(q) ||
+          (c.title ?? '').toLowerCase().includes(q) ||
           c.data?.client?.name?.toLowerCase().includes(q) ||
           c.data?.supplier?.name?.toLowerCase().includes(q)
         );
@@ -299,10 +292,10 @@ export default function ContractsPage() {
     base.forumState = forumState || 'Alagoas';
     base.payment = {
       method: 'personalizado',
-      installments: Number(installments) || 12,
-      withInterest: Boolean(withInterest),
+      installments: 18,
+      withInterest: true,
       multipleCards: true,
-      entry: Number(entryPrice) || 0,
+      entry: 0,
       balanceWhen: 'na conclusão da instalação',
       bank: '',
       custom: paymentConditionText.trim() || defaultPaymentCondition,
@@ -313,8 +306,8 @@ export default function ContractsPage() {
     clientName, clientDocType, clientDoc, computedClientAddress, clientAddress, clientCity, clientState, clientCep, clientPhone,
     moduleBrand, moduleModel, modulePower, moduleQty,
     inverterBrand, inverterModel, inverterPower, inverterQty,
-    structureType, supplierName, utilityName, forumCity, forumState, totalPrice, paymentMethod,
-    installments, withInterest, entryPrice, paymentConditionText, defaultPaymentCondition
+    structureType, supplierName, utilityName, forumCity, forumState, totalPrice,
+    paymentConditionText, defaultPaymentCondition
   ]);
 
   const liveKwp = useMemo(() => {
@@ -416,16 +409,19 @@ export default function ContractsPage() {
   // Baixar PDF a partir de um contrato já existente na listagem (REQ-06)
   const handleDownloadExistingContractPdf = (c: ContractRow) => {
     try {
-      const d = c.data;
+      const d = c.data ?? ({} as Partial<ContratoData>);
       const modEq = d.equipment?.find((e) => e.kind === 'modulo');
       const invEq = d.equipment?.find((e) => e.kind === 'inversor' || e.kind === 'microinversor');
-      const kwp = d.equipment ? contractKwp(d) : 0;
+      const kwp = d.equipment ? contractKwp(d as ContratoData) : 0;
       const priceVal = Number(d.price) || 0;
       const modQtd = Number(modEq?.qty) || 10;
       const invQtd = Number(invEq?.qty) || 1;
+      const safeDate = c.created_at && !isNaN(new Date(c.created_at).getTime())
+        ? new Date(c.created_at).toISOString().split('T')[0]
+        : new Date().toISOString().split('T')[0];
 
       const pdfData: ContractPdfData = {
-        clientName: d.client?.name || c.title.replace('Contrato Solar - ', ''),
+        clientName: d.client?.name || (c.title ?? 'Cliente').replace('Contrato Solar - ', ''),
         clientDoc: formatDoc(d.client?.doc) || d.client?.doc || '',
         clientDocType: d.client?.kind === 'pj' || (d.client?.doc && digits(d.client.doc).length === 14) ? 'CNPJ' : 'CPF',
         clientAddress: [d.client?.address, d.client?.city, d.client?.state].filter(Boolean).join(', ') || 'Maceió - AL',
@@ -446,14 +442,14 @@ export default function ContractsPage() {
         supplierName: d.supplier?.name || 'FORTLEV SOLAR',
         forumCity: d.forum || 'Maceió',
         forumState: d.forumState || 'Alagoas',
-        contractDateText: dateInWords(new Date(c.created_at).toISOString().split('T')[0])
+        contractDateText: dateInWords(safeDate)
       };
 
       downloadContractPdf(pdfData);
       toast.success(`Baixando PDF de ${pdfData.clientName}...`);
     } catch (err: any) {
       console.error(err);
-      toast.error('Erro ao baixar PDF: ' + err.message);
+      toast.error('Erro ao baixar PDF: ' + (err?.message || 'Erro desconhecido'));
     }
   };
 
@@ -477,16 +473,17 @@ export default function ContractsPage() {
         setTotalPrice(Number(l.value));
       }
 
-      // Tenta buscar dados de proposta mais recente deste lead no Supabase
+      // Tenta buscar dados de proposta deste lead no Supabase (prioriza aceita)
       try {
-        const { data: propRow } = await supabase
+        const { data: propRows } = await supabase
           .from('proposals')
           .select('*')
-          .eq('lead_id', leadId)
+          .or(`opportunity_id.eq.${leadId},lead_id.eq.${leadId}`)
+          .is('deleted_at', null)
           .order('created_at', { ascending: false })
-          .limit(1)
-          .maybeSingle();
+          .limit(10);
 
+        const propRow = propRows?.find((p: any) => p.status === 'aceita') || propRows?.[0];
         const pData = propRow?.data || propRow;
         if (pData) {
           const inp = pData.inputs || {};
@@ -529,8 +526,9 @@ export default function ContractsPage() {
       const clientSigner = created.signers?.find((s: any) => s.role === 'contratante') || created.signers?.[0];
       if (clientSigner?.token) {
         const link = `${window.location.origin}/assinar/${clientSigner.token}`;
-        navigator.clipboard?.writeText(link);
-        toast.info('Link de assinatura digital do cliente copiado para a área de transferência.');
+        navigator.clipboard?.writeText(link)
+          .then(() => toast.info('Link de assinatura digital do cliente copiado para a área de transferência.'))
+          .catch(() => toast.info(`Link gerado: ${link}`));
       }
     } catch (err: any) {
       console.error(err);
@@ -540,8 +538,9 @@ export default function ContractsPage() {
 
   const copySignLink = (token: string) => {
     const link = `${window.location.origin}/assinar/${token}`;
-    navigator.clipboard?.writeText(link);
-    toast.success('Link de assinatura copiado!');
+    navigator.clipboard?.writeText(link)
+      .then(() => toast.success('Link de assinatura copiado!'))
+      .catch(() => toast.error('Não foi possível copiar automaticamente.'));
   };
 
   const shareViaWhatsApp = (c: ContractRow) => {
@@ -561,7 +560,7 @@ export default function ContractsPage() {
   const selectedLeadObj = leads.find((l) => l.id === selectedLeadId);
 
   return (
-    <div className="space-y-6 animate-fadeIn pb-12">
+    <div className="space-y-6 animate-fade-in pb-12">
       {/* Top Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-white/5 pb-5">
         <div className="flex items-center gap-3">
@@ -888,11 +887,11 @@ export default function ContractsPage() {
 
       {/* Modal Expandido com Pré-visualização ao Vivo e Filtro de Fechamento */}
       {isModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-black/85 backdrop-blur-md animate-fadeIn">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-black/85 backdrop-blur-md animate-fade-in">
           <div className="w-full max-w-7xl bg-zinc-950 border border-white/10 rounded-2xl p-4 sm:p-6 shadow-2xl max-h-[95vh] flex flex-col overflow-hidden">
             
             {/* Cabeçalho do Modal */}
-            <div className="flex items-center justify-between border-b border-white/5 pb-4 mb-4 shrink-0">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/5 pb-4 mb-4 shrink-0">
               <div className="flex items-center gap-3">
                 <div className="p-2.5 rounded-xl bg-lime-500/10 border border-lime-500/20 text-lime-400">
                   <ScrollText className="w-5 h-5" />
@@ -1381,9 +1380,9 @@ export default function ContractsPage() {
                     </div>
                     <textarea
                       rows={3}
-                      value={paymentConditionText || defaultPaymentCondition}
+                      value={paymentConditionText}
                       onChange={(e) => setPaymentConditionText(e.target.value)}
-                      placeholder="Redija exatamente as condições negociadas (PIX, parcelas no cartão, entrada, financiamento)..."
+                      placeholder={defaultPaymentCondition}
                       className="w-full px-3 py-2 bg-zinc-950 border border-zinc-800 rounded-xl text-xs text-white focus:outline-none focus:border-lime-500/50 leading-relaxed custom-scrollbar"
                     />
                   </div>
@@ -1567,7 +1566,7 @@ export default function ContractsPage() {
                   type="button"
                   onClick={handleCreateContract}
                   disabled={createContract.isPending || !clientName.trim() || totalPrice <= 0}
-                  className="hidden sm:inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-semibold text-xs transition disabled:opacity-50"
+                  className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-semibold text-xs transition disabled:opacity-50"
                   title="Criar contrato e gerar link de assinatura digital"
                 >
                   {createContract.isPending ? (

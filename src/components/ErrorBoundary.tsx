@@ -45,7 +45,7 @@ export class ErrorBoundary extends Component<Props, State> {
                 Ocorreu um erro inesperado no sistema. A equipe técnica já foi notificada.
               </p>
 
-              {this.state.error && (
+              {import.meta.env.DEV && this.state.error && (
                 <div className="w-full bg-black/40 border border-white/5 rounded-xl p-4 mb-6 text-left overflow-x-auto max-h-64 overflow-y-auto">
                   <p className="text-red-400 font-mono text-xs whitespace-pre-wrap break-all">
                     {this.state.error.toString()}

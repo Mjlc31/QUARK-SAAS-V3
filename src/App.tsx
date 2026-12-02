@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { Toaster } from 'react-hot-toast';
+import { Toaster as SonnerToaster } from 'sonner';
 import Sidebar from './components/Sidebar';
 import { Suspense } from 'react';
 import { SkeletonPage as SkeletonLoader } from './components/SkeletonLoader';
@@ -8,10 +9,8 @@ import { SkeletonPage as SkeletonLoader } from './components/SkeletonLoader';
 const Dashboard = React.lazy(() => import('./pages/Dashboard'));
 const CRM = React.lazy(() => import('./pages/CRM'));
 const SiteBills = React.lazy(() => import('./pages/SiteBills'));
-const Calculator = React.lazy(() => import('./pages/Calculator'));
 const Tasks = React.lazy(() => import('./pages/Tasks'));
 const Conversations = React.lazy(() => import('./pages/Conversations'));
-const Products = React.lazy(() => import('./pages/Products'));
 const Reports = React.lazy(() => import('./pages/Reports'));
 const Proposals = React.lazy(() => import('./pages/Proposals'));
 const ProposalEditorPage = React.lazy(() => import('./pages/ProposalEditorPage'));
@@ -23,11 +22,8 @@ const Tools = React.lazy(() => import('./pages/Tools'));
 const Engineering = React.lazy(() => import('./pages/Engineering'));
 const Financial = React.lazy(() => import('./pages/Financial'));
 const Prospeccao = React.lazy(() => import('./pages/Prospeccao'));
-const ClientCatalog = React.lazy(() => import('./pages/ClientCatalog'));
 const TicketAdmin = React.lazy(() => import('./pages/TicketAdmin'));
-const ClientIntelligence = React.lazy(() => import('./pages/ClientIntelligence'));
 const Maintenance = React.lazy(() => import('./pages/Maintenance'));
-const MaintenanceAlerts = React.lazy(() => import('./pages/MaintenanceAlerts'));
 const UtilityRobot = React.lazy(() => import('./pages/UtilityRobot'));
 const PriceList = React.lazy(() => import('./pages/PriceList'));
 const Ranking = React.lazy(() => import('./pages/Ranking'));
@@ -147,13 +143,14 @@ const PortalProtectedRoute: React.FC<{ children: React.ReactNode }> = ({ childre
 };
 
 const PortalLayout: React.FC = () => {
+  const location = useLocation();
   return (
     <div className="min-h-[100dvh] bg-quark-bg text-slate-200 font-sans selection:bg-lime-500/30 overflow-hidden flex flex-col">
       <PortalNavigation />
       <main className="flex-1 pb-20 md:pb-0 overflow-y-auto custom-scrollbar">
         <Suspense fallback={<SkeletonLoader />}>
           <PortalProtectedRoute>
-            <Routes>
+            <Routes location={location} key={location.pathname}>
               <Route path="/" element={<PageWrapper><PortalDashboard /></PageWrapper>} />
               <Route path="/tickets" element={<PageWrapper><PortalTickets /></PageWrapper>} />
               <Route path="/tracking" element={<PageWrapper><PortalTracking /></PageWrapper>} />
@@ -180,6 +177,7 @@ const App: React.FC = () => {
           }
         }}
       />
+      <SonnerToaster theme="dark" position="bottom-right" richColors />
       <Routes>
         <Route path="/portal/*" element={
           <PortalProvider>
