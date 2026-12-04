@@ -4,7 +4,7 @@ import { AtSign, BatteryCharging, Check, Clock, Download, Info, Mail, MapPin, Me
 import { trackProposalView } from "@/lib/proposal-tracking";
 import { useEffect, useState } from "react";
 import { mergeSettings } from "@/lib/defaults";
-import { formatDate, formatPhone, whatsappUrl } from "@/lib/format";
+import { formatDate, formatPhone, isDateExpired, whatsappUrl } from "@/lib/format";
 import { brl, fmtNum } from "@/lib/pricing";
 import { COMMON_SOCKET_KW, REF_BATTERY_KWH, chargeHours, fillCondition, mergeSave, saveCardInstallment, type SaveInputs } from "@/lib/save";
 import { Button } from "../ui";
@@ -34,7 +34,7 @@ export function SaveDocument({ data, token }: { data: PublicProposal; token: str
   const chargerImg = i.chargerImage || s.proposal.chargerImage;
 
   const firstName = data.lead.name.split(" ")[0];
-  const expired = !!data.proposal.valid_until && new Date(`${data.proposal.valid_until}T23:59:59`) < new Date() && !accepted;
+  const expired = isDateExpired(data.proposal.valid_until) && !accepted;
   const location = [data.lead.address, [data.lead.city, data.lead.state].filter(Boolean).join(" – ")].filter(Boolean).join(" · ");
   const contactPhone = s.whatsapp || s.phone || data.seller?.phone || "";
   const waText = `Olá! Estou analisando a proposta nº ${data.proposal.number} do carregador veicular (S.A.V.E) e gostaria de conversar.`;
