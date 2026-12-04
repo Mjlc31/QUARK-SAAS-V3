@@ -189,6 +189,11 @@ const App: React.FC = () => {
             </Routes>
           </PortalProvider>
         } />
+        <Route path="/p" element={
+          <Suspense fallback={<SkeletonLoader />}>
+            <PublicProposal />
+          </Suspense>
+        } />
         <Route path="/p/:token" element={
           <Suspense fallback={<SkeletonLoader />}>
             <PublicProposal />
