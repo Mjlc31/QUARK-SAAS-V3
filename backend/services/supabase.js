@@ -14,12 +14,18 @@ const SUPABASE_URL = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL |
 // Nunca usar prefixo VITE_ para a service role: o Vite embutiria a chave no bundle público.
 const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
 const FALLBACK_KEY = process.env.SUPABASE_KEY || process.env.VITE_SUPABASE_ANON_KEY;
+const IS_TEST_ENV =
+  Boolean(process.env.NODE_TEST_CONTEXT) ||
+  process.env.NODE_ENV === 'test' ||
+  process.execArgv.some((arg) => arg === '--test' || arg.startsWith('--test-'));
 
 if (!SUPABASE_SERVICE_ROLE_KEY) {
   console.warn('⚠️  SUPABASE_SERVICE_ROLE_KEY ausente: backend rodando com a anon key, a RLS vai bloquear leituras e escritas.');
 }
 
-export const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY || FALLBACK_KEY, {
+const EFFECTIVE_KEY = SUPABASE_SERVICE_ROLE_KEY || FALLBACK_KEY || (IS_TEST_ENV ? 'test-supabase-key' : undefined);
+
+export const supabase = createClient(SUPABASE_URL, EFFECTIVE_KEY, {
   auth: {
     persistSession: false,
     autoRefreshToken: false,
