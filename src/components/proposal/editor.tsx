@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  AlertTriangle,
   ArrowLeft,
   BookmarkPlus,
   Check,
@@ -40,7 +41,18 @@ import { ViewStatus } from "@/components/proposal/ViewStatus";
 import { TrackingCard } from "@/components/proposal/TrackingCard";
 import { MACEIO_TARIFF, effectiveTariff, mergeInputs, toStoredSettings, type KitPreset } from "@/lib/defaults";
 import { addDays, formatPhone, whatsappUrl } from "@/lib/format";
-import { brl, calcEnergy, calcPricing, fmtNum, type AmountMode, type PriceComponent, type ProposalInputs } from "@/lib/pricing";
+import {
+  brl,
+  calcEnergy,
+  calcPricing,
+  fmtNum,
+  getInverterTotalKw,
+  isEquatorialConnectionValid,
+  requiresTrifasicoEquatorial,
+  type AmountMode,
+  type PriceComponent,
+  type ProposalInputs,
+} from "@/lib/pricing";
 import { clearProposalDraft, duplicateProposal, loadProposalDraft, persistProposal, saveProposalDraft, syncOpportunityAmount, syncSavedProposalCaches } from "@/lib/proposal-actions";
 import { supabase } from "@/lib/supabase/client";
 import type { Proposal } from "@/lib/types";
@@ -83,6 +95,26 @@ export function ProposalEditor({ proposal, initialLeadId }: { proposal?: Proposa
   const [reauthOpen, setReauthOpen] = useState(false);
   const isSavingRef = useRef(false);
   const inFlightSaveRef = useRef<Promise<Proposal | null> | null>(null);
+  const shareLockRef = useRef(false);
+  const inverterTotalKw = inputs ? getInverterTotalKw(inputs.inverterPowerKw, inputs.inverterQty) : 0;
+  const equatorialInvalid = inputs ? !isEquatorialConnectionValid(inputs) : false;
+
+  function applyTrifasicoEquatorial() {
+    if (!inputs || inputs.connectionType === "tri") return;
+    set("connectionType", "tri");
+    toast.success("Ligação ajustada para Trifásica (100 kWh de disponibilidade).", {
+      id: "equatorial-tri-applied",
+    });
+  }
+
+  function ensureEquatorialValidForSend(): boolean {
+    if (!inputs || isEquatorialConnectionValid(inputs)) return true;
+    toast.error("Regra Equatorial: inversor acima de 10 kW exige ligação trifásica antes de enviar.", {
+      id: "equatorial-tri-required",
+    });
+    document.getElementById("sec-conta")?.scrollIntoView({ behavior: "smooth", block: "center" });
+    return false;
+  }
   const pendingSaveOptsRef = useRef<{ silent?: boolean; extra?: Partial<Proposal> } | null>(null);
   const current = useRef(proposal);
   useEffect(() => {
@@ -214,6 +246,7 @@ export function ProposalEditor({ proposal, initialLeadId }: { proposal?: Proposa
   
 
   async function exportPdf() {
+    if (!ensureEquatorialValidForSend()) return;
     setExporting(true);
     try {
       const win = window.open("about:blank", "_blank");
@@ -233,6 +266,7 @@ export function ProposalEditor({ proposal, initialLeadId }: { proposal?: Proposa
 
   async function save(opts: { silent?: boolean; extra?: Partial<Proposal> } = {}): Promise<Proposal | null> {
     if (!inputs || !pricing || !energy) return null;
+    if (opts.extra?.status === "enviada" && !ensureEquatorialValidForSend()) return null;
     if (isSavingRef.current) {
       // Se o usuário clicou manualmente enquanto um autosave rodava, aguarda terminar em vez de ignorar o clique.
       if (!opts.silent && inFlightSaveRef.current) {
@@ -437,6 +471,12 @@ export function ProposalEditor({ proposal, initialLeadId }: { proposal?: Proposa
   }
 
   async function share(kind: "copy" | "whatsapp" | "open") {
+    if (!ensureEquatorialValidForSend()) return;
+    if (shareLockRef.current) return;
+    shareLockRef.current = true;
+    setTimeout(() => {
+      shareLockRef.current = false;
+    }, 600);
     const token = current.current?.public_token || (proposal as any)?.public_token || `tok_${Math.random().toString(36).substring(2, 12)}`;
     const url = `${window.location.origin}/p/${token}`;
     const draft = !current.current || current.current.status === "rascunho";
@@ -724,6 +764,11 @@ export function ProposalEditor({ proposal, initialLeadId }: { proposal?: Proposa
                   ]}
                 />
               </Field>
+              {equatorialInvalid && (
+                <div className="sm:col-span-2">
+                  <EquatorialAlert inverterTotalKw={inverterTotalKw} onApply={applyTrifasicoEquatorial} />
+                </div>
+              )}
               <Field label="Consumo durante o dia (simultaneidade)" hint="Energia usada na hora em que é gerada não paga fio B" className="sm:col-span-2">
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                   {SIMULTANEITY.map((o) => (
@@ -768,6 +813,7 @@ export function ProposalEditor({ proposal, initialLeadId }: { proposal?: Proposa
                     onChange={(e) => {
                       const k = settings.kits.find((x) => x.id === e.target.value);
                       if (!k) return;
+                      const needsTri = requiresTrifasicoEquatorial(k.inverterPowerKw, k.inverterQty);
                       setInputs((i) =>
                         i && {
                           ...i,
@@ -783,10 +829,15 @@ export function ProposalEditor({ proposal, initialLeadId }: { proposal?: Proposa
                           structureType: k.structureType,
                           moduleImage: k.moduleImage || i.moduleImage,
                           inverterImage: k.inverterImage || i.inverterImage,
+                          ...(needsTri ? { connectionType: "tri" as const } : {}),
                         },
                       );
                       setDirty(true);
-                      toast.success(`Kit “${k.name || "sem nome"}” aplicado`);
+                      toast.success(
+                        needsTri && inputs.connectionType !== "tri"
+                          ? `Kit “${k.name || "sem nome"}” aplicado (ligação ajustada para Trifásica >10 kW)`
+                          : `Kit “${k.name || "sem nome"}” aplicado`,
+                      );
                     }}
                   >
                     <option value="">Escolha um kit para preencher tudo…</option>
@@ -872,6 +923,11 @@ export function ProposalEditor({ proposal, initialLeadId }: { proposal?: Proposa
                     <p className="flex items-center gap-1.5 text-xs text-zinc-400 sm:col-span-4">
                       <Sparkles className="h-3.5 w-3.5 text-lime-300" /> {inverterHint}
                     </p>
+                  )}
+                  {equatorialInvalid && (
+                    <div className="sm:col-span-4">
+                      <EquatorialAlert inverterTotalKw={inverterTotalKw} onApply={applyTrifasicoEquatorial} />
+                    </div>
                   )}
                   <Field label="Estrutura / telhado" className="sm:col-span-2">
                     <Select value={inputs.structureType} onChange={(e) => set("structureType", e.target.value)}>
@@ -1518,6 +1574,28 @@ function LeadFacts({ lead }: { lead: CrmLead }) {
           {f}
         </span>
       ))}
+    </div>
+  );
+}
+
+function EquatorialAlert({ inverterTotalKw, onApply }: { inverterTotalKw: number; onApply: () => void }) {
+  return (
+    <div
+      role="alert"
+      className="flex flex-col gap-3 rounded-xl border border-amber-400/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-100 sm:flex-row sm:items-center sm:justify-between"
+    >
+      <div className="flex items-start gap-2.5">
+        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+        <div>
+          <p className="font-semibold text-amber-200">Regra Equatorial: ligação trifásica obrigatória</p>
+          <p className="mt-0.5 text-amber-100/80">
+            A potência total do inversor ({fmtNum(inverterTotalKw, 1)} kW) supera 10 kW e exige padrão trifásico (100 kWh de disponibilidade) antes de enviar a proposta.
+          </p>
+        </div>
+      </div>
+      <Button type="button" size="sm" onClick={onApply} className="shrink-0 self-start sm:self-center">
+        Aplicar Trifásica
+      </Button>
     </div>
   );
 }
