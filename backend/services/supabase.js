@@ -23,6 +23,10 @@ export const SUPABASE_ANON_KEY = (
   process.env.SUPABASE_KEY ||
   ''
 ).trim();
+const IS_TEST_ENV =
+  Boolean(process.env.NODE_TEST_CONTEXT) ||
+  process.env.NODE_ENV === 'test' ||
+  process.execArgv.some((arg) => arg === '--test' || arg.startsWith('--test-'));
 
 export const hasServiceRoleKey = Boolean(SUPABASE_SERVICE_ROLE_KEY);
 
@@ -33,7 +37,9 @@ if (!SUPABASE_ANON_KEY) {
   console.warn('⚠️  SUPABASE_ANON_KEY / VITE_SUPABASE_ANON_KEY ausente: middleware de auth e supabaseAs() ficarão indisponíveis.');
 }
 
-export const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY || SUPABASE_ANON_KEY, {
+const EFFECTIVE_KEY = SUPABASE_SERVICE_ROLE_KEY || SUPABASE_ANON_KEY || (IS_TEST_ENV ? 'test-supabase-key' : undefined);
+
+export const supabase = createClient(SUPABASE_URL, EFFECTIVE_KEY, {
   auth: {
     persistSession: false,
     autoRefreshToken: false,

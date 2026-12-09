@@ -143,13 +143,31 @@ export const SEASONAL = SEASONAL_RAW.map((f) => f / SEASONAL_MEAN);
 const DAYS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 
 export const AVAILABILITY_KWH: Record<ConnectionType, number> = { mono: 30, bi: 50, tri: 100 };
+export const EQUATORIAL_TRI_THRESHOLD_KW = 10;
+
+const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+const round2 = (v: number) => Math.round(v * 100) / 100;
+
+/** Potência total dos inversores em kW (não dos módulos). */
+export function getInverterTotalKw(inverterPowerKw: number, inverterQty: number): number {
+  return round2(n(inverterPowerKw) * Math.max(1, n(inverterQty) || 1));
+}
+
+/** Regra Equatorial: inversor total > 10 kW exige ligação trifásica (100 kWh). */
+export function requiresTrifasicoEquatorial(inverterPowerKw: number, inverterQty: number): boolean {
+  return getInverterTotalKw(inverterPowerKw, inverterQty) > EQUATORIAL_TRI_THRESHOLD_KW;
+}
+
+export function isEquatorialConnectionValid(
+  i: Pick<ProposalInputs, "inverterPowerKw" | "inverterQty" | "connectionType">,
+): boolean {
+  if (!requiresTrifasicoEquatorial(i.inverterPowerKw, i.inverterQty)) return true;
+  return i.connectionType === "tri";
+}
 
 // Fator de emissão médio do SIN (tCO2/MWh) e absorção média de uma árvore (tCO2/ano).
 const GRID_EMISSION_T_PER_MWH = 0.0385;
 const CO2_PER_TREE_T_YEAR = 0.0072;
-
-const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
-const round2 = (v: number) => Math.round(v * 100) / 100;
 
 export function componentValue(c: PriceComponent, finalPrice: number) {
   return c.mode === "percent" ? (finalPrice * n(c.value)) / 100 : n(c.value);

@@ -74,3 +74,14 @@ export function addDays(days: number) {
   d.setDate(d.getDate() + n);
   return d.toISOString().slice(0, 10);
 }
+
+/** Verifica se uma data 'YYYY-MM-DD' já passou em relação ao dia local atual (válida até 23:59:59). */
+export function isDateExpired(iso: string | null | undefined, now = new Date()): boolean {
+  if (!iso) return false;
+  const datePart = iso.slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(datePart)) return false;
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return datePart < `${y}-${m}-${d}`;
+}

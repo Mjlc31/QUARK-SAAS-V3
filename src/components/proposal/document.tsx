@@ -7,7 +7,7 @@ import { supabase } from "@/lib/supabase/client";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { toast } from "react-hot-toast";
 import { mergeInputs, mergeSettings, type CompanySettings } from "@/lib/defaults";
-import { formatDate, formatPhone, whatsappUrl } from "@/lib/format";
+import { formatDate, formatPhone, isDateExpired, whatsappUrl } from "@/lib/format";
 import { brl, calcEnergy, calcFinancing, fmtNum, irr, pct, pmt, type ProposalInputs } from "@/lib/pricing";
 import { DEFAULT_FAQ, DEFAULT_TIMELINE } from "@/lib/proposal-content";
 import { Button, Field, Input, Modal, cx } from "../ui";
@@ -81,7 +81,7 @@ export function ProposalDocument({ data, token }: { data: PublicProposal; token:
   const show = s.proposal.sections;
   const firstName = data.lead.name.split(" ")[0];
   const hasBill = energy.monthlyBillBefore > 0;
-  const expired = !!data.proposal.valid_until && new Date(`${String(data.proposal.valid_until).slice(0, 10)}T23:59:59`) < new Date() && !accepted;
+  const expired = isDateExpired(data.proposal.valid_until) && !accepted;
   const location = [data.lead.address, [data.lead.city, data.lead.state].filter(Boolean).join(" – ")].filter(Boolean).join(" · ");
   const contactPhone = s.whatsapp || s.phone || data.seller?.phone || "";
   const waText = `Olá! Estou analisando a proposta nº ${data.proposal.number} de energia solar e gostaria de conversar.`;
@@ -108,7 +108,7 @@ export function ProposalDocument({ data, token }: { data: PublicProposal; token:
   useEffect(() => (token ? trackProposalView(token) : undefined), [token]);
 
   return (
-    <div className="min-h-dvh bg-[#F6F5FA] text-slate-900 print:bg-white">
+    <div className="min-h-dvh bg-[#F6F5FA] pb-24 text-slate-900 sm:pb-0 print:bg-white print:pb-0">
       <style dangerouslySetInnerHTML={{ __html: `
         @media print {
           @page { margin: 0; size: A4 portrait; }
@@ -241,7 +241,7 @@ export function ProposalDocument({ data, token }: { data: PublicProposal; token:
               <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white p-4 sm:p-6">
                 <SystemDiagram brand={inputs.inverterBrand} className="min-w-[760px]" />
               </div>
-              <ol className="mt-6 grid grid-cols-4 gap-3">
+              <ol className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-3 md:grid-cols-4">
                 {[
                   ["Captação", "Os módulos no telhado convertem a luz do sol em energia elétrica em corrente contínua."],
                   ["Conversão", "O inversor transforma essa energia em corrente alternada, igual à da rede, e monitora tudo em tempo real."],
@@ -624,24 +624,59 @@ export function ProposalDocument({ data, token }: { data: PublicProposal; token:
         </article>
       </div>
 
-      {/* Barra fixa no celular - aprimorada */}
-      {!accepted && !expired && token && (
-        <div className="no-print fixed inset-x-0 bottom-0 z-40 bg-white/95 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-8px_32px_rgba(0,0,0,0.08)] backdrop-blur-xl sm:hidden">
-          <div className="mb-1 h-0.5 -mt-3 mx-auto w-12 rounded-full bg-slate-200" />
-          <div className="flex gap-2 mt-2">
-            {contactPhone && (
-              <a href={whatsappUrl(contactPhone, waText)} target="_blank" rel="noreferrer" className="flex-1">
-                <Button variant="secondary" className="w-full">
-                  <MessageCircle className="h-4 w-4 text-emerald-600" /> WhatsApp
-                </Button>
-              </a>
-            )}
-            <Button className="flex-1" style={CTA_STYLE} onClick={() => { click("aceitar"); setAcceptOpen(true); }}>
-              <Check className="h-4 w-4" /> Aceitar
+      {/* Barra fixa no celular */}
+      <div className="no-print fixed inset-x-0 bottom-0 z-40 border-t border-slate-200/80 bg-white/95 px-3 pt-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-8px_32px_rgba(0,0,0,0.08)] backdrop-blur-xl sm:hidden">
+        <div className="mx-auto mb-2 h-0.5 w-12 rounded-full bg-slate-200" />
+        <div className="flex items-center gap-2">
+          {contactPhone && (
+            <a
+              href={whatsappUrl(
+                contactPhone,
+                expired
+                  ? `Olá! A proposta nº ${data.proposal.number} expirou e gostaria de solicitar uma atualização.`
+                  : waText,
+              )}
+              target="_blank"
+              rel="noreferrer"
+              onClick={() => click("whatsapp")}
+              className="flex-1 min-w-0"
+            >
+              <Button
+                variant={expired ? "primary" : "secondary"}
+                className="w-full px-3 text-xs"
+                style={expired ? CTA_STYLE : undefined}
+              >
+                <MessageCircle className={cx("h-4 w-4 shrink-0", expired ? "" : "text-emerald-600")} />
+                <span className="truncate">{expired ? "Atualizar no WhatsApp" : "WhatsApp"}</span>
+              </Button>
+            </a>
+          )}
+          <Button
+            variant="secondary"
+            className="shrink-0 px-3 text-xs"
+            onClick={() => {
+              click("pdf");
+              window.print();
+            }}
+          >
+            <Download className="h-4 w-4 shrink-0" />
+            <span>PDF</span>
+          </Button>
+          {!accepted && !expired && token && (
+            <Button
+              className="flex-1 min-w-0 px-3 text-xs"
+              style={CTA_STYLE}
+              onClick={() => {
+                click("aceitar");
+                setAcceptOpen(true);
+              }}
+            >
+              <Check className="h-4 w-4 shrink-0" />
+              <span className="truncate">Aceitar</span>
             </Button>
-          </div>
+          )}
         </div>
-      )}
+      </div>
 
       {token && (
         <AcceptModal
@@ -895,6 +930,7 @@ export function AcceptModal({
   const [loading, setLoading] = useState(false);
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (loading) return;
     setLoading(true);
     const { data: json } = await supabase()
       .rpc("accept_public_proposal", { p_token: token, p_name: name })
