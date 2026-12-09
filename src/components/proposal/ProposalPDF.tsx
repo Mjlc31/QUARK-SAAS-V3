@@ -391,7 +391,7 @@ const PDFFinancing = ({ content, styles, theme }: { content: any, styles: any, t
               </View>
               <View>
                 <Text style={styles.kpiLabel}>Taxa (a.m.)</Text>
-                <Text style={{ fontSize: 14, fontFamily: getPdfFont(true), color: styles.page.color }}>{opt.monthlyRate.toFixed(2)}%</Text>
+                <Text style={{ fontSize: 14, fontFamily: getPdfFont(true), color: styles.page.color }}>{(opt.monthlyRate ?? 0).toFixed(2)}%</Text>
               </View>
               <View>
                 <Text style={styles.kpiLabel}>Valor da Parcela</Text>

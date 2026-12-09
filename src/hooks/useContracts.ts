@@ -59,6 +59,7 @@ export function useContracts(filterKind: string = 'contrato') {
           .from('documents')
           .select('*, signers:document_signers(*)')
           .eq('kind', filterKind)
+          .is('deleted_at', null)
           .order('updated_at', { ascending: false });
 
         const res = await withTimeout(queryPromise as any, 8000).catch(() => ({ data: null, error: true }));
@@ -253,7 +254,10 @@ export function useDeleteContract() {
 
   return useMutation({
     mutationFn: async (id: string) => {
-      const { error } = await supabase.from('documents').delete().eq('id', id);
+      const { error } = await supabase
+        .from('documents')
+        .update({ deleted_at: new Date().toISOString() })
+        .eq('id', id);
       if (error) {
         console.warn('[useDeleteContract] Erro ao deletar no Supabase, removendo local:', error.message);
         const cached = localStorage.getItem(CACHE_KEY);

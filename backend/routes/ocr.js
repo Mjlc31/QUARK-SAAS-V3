@@ -4,18 +4,38 @@ import { parseEnergyBillOCR } from '../services/gemini.js';
 
 const router = express.Router();
 
+const ALLOWED_OCR_MIMES = new Set([
+  'image/jpeg',
+  'image/jpg',
+  'image/png',
+  'image/webp',
+  'application/pdf',
+]);
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const MAX_OCR_BYTES = 15 * 1024 * 1024;
+
 const handleOCR = async (req, res) => {
   try {
     const base64Image = req.body.imageBase64 || req.body.base64Image || req.body.image;
-    const mimeType = req.body.mimeType || 'image/jpeg';
+    const mimeType = String(req.body.mimeType || 'image/jpeg').toLowerCase().trim();
     const intelligenceId = req.body.intelligence_id || req.body.intelligenceId;
     const userId = req.body.user_id || req.body.userId;
 
-    if (!base64Image) {
+    if (!base64Image || typeof base64Image !== 'string') {
       return res.status(400).json({ success: false, error: 'Nenhuma imagem base64 fornecida para o OCR' });
     }
+    if (!ALLOWED_OCR_MIMES.has(mimeType)) {
+      return res.status(400).json({ success: false, error: 'Tipo de arquivo não suportado para OCR (use JPEG, PNG, WEBP ou PDF).' });
+    }
+    const rawB64 = base64Image.replace(/^data:[^;]+;base64,/, '').trim();
+    if (Buffer.byteLength(rawB64, 'base64') > MAX_OCR_BYTES) {
+      return res.status(413).json({ success: false, error: 'Arquivo excede o limite de 15 MB para OCR.' });
+    }
+    if (intelligenceId && !UUID_RE.test(String(intelligenceId))) {
+      return res.status(400).json({ success: false, error: 'intelligence_id inválido' });
+    }
 
-    const parsed = await parseEnergyBillOCR(base64Image, mimeType);
+    const parsed = await parseEnergyBillOCR(rawB64, mimeType);
 
     // Se houver intelligence_id associado, grava diretamente em public.utility_invoices
     let invoiceRecord = null;
@@ -68,7 +88,7 @@ const handleOCR = async (req, res) => {
     });
   } catch (error) {
     console.error('[OCR] Erro no processamento de fatura:', error);
-    res.status(500).json({ success: false, error: 'Falha no processamento OCR', details: error.message });
+    res.status(500).json({ success: false, error: 'Falha no processamento OCR' });
   }
 };
 

@@ -38,27 +38,28 @@ export default function PublicDocumentSign() {
 
       const contractsJson = localStorage.getItem("quark_contracts_cache");
       if (contractsJson) {
-        const contracts: any[] = JSON.parse(contractsJson);
-        const hit = contracts.find((c) => c.signers?.some((s: any) => s.token === t));
+        const contracts = JSON.parse(contractsJson);
+        if (!Array.isArray(contracts)) return null;
+        const hit = contracts.find((c) => Array.isArray(c?.signers) && c.signers.some((s: any) => s?.token === t));
         if (hit) {
-          const signerHit = hit.signers.find((s: any) => s.token === t);
+          const signerHit = hit.signers.find((s: any) => s?.token === t);
           return {
             document: {
               id: hit.id,
-              kind: hit.kind || "contrato_solar",
+              kind: hit.kind || "contrato",
               title: hit.title || "Contrato de Instalação Solar",
               data: hit.data || {},
               status: hit.status || "pendente",
               created_at: hit.created_at || new Date().toISOString(),
               completed_at: hit.completed_at || null,
-              hash: hit.hash || `hash_${hit.id.slice(0, 8)}`,
+              hash: hit.hash || `hash_${String(hit.id ?? "").slice(0, 8)}`,
             },
             signer: {
-              role: signerHit.role,
-              name: signerHit.name,
-              cpf: signerHit.cpf || null,
-              signed_at: signerHit.signed_at || null,
-              signed_name: signerHit.signed_name || signerHit.name,
+              role: signerHit?.role || "contratante",
+              name: signerHit?.name || "Cliente",
+              cpf: signerHit?.cpf || null,
+              signed_at: signerHit?.signed_at || null,
+              signed_name: signerHit?.signed_name || signerHit?.name || "Cliente",
             },
             signers: hit.signers,
             company: {
@@ -88,7 +89,7 @@ export default function PublicDocumentSign() {
       let res: any = null;
       let error: any = null;
       try {
-        const rpcResult: any = await withTimeout(Promise.resolve(supabase.rpc("get_public_document", { p_token: token })), 1200);
+        const rpcResult: any = await withTimeout(Promise.resolve(supabase.rpc("get_public_document", { p_token: token })), 6000);
         res = rpcResult?.data;
         error = rpcResult?.error;
       } catch (rpcErr) {
@@ -188,7 +189,7 @@ export default function PublicDocumentSign() {
   const me = data.signer;
   const signers = data.signers ?? [];
   const signedCount = signers.filter((s) => s.signed_at).length;
-  const first = me.name.split(/[\s(]/)[0] || "Cliente";
+  const first = (me.name ?? "Cliente").split(/[\s(]/)[0] || "Cliente";
   const iSigned = !!me.signed_at || done;
 
   return (
@@ -227,7 +228,7 @@ export default function PublicDocumentSign() {
                 ) : (
                   <FileSignature className="h-3.5 w-3.5" />
                 )}
-                {ROLE_LABEL[s.role] ?? s.role}: {s.name.split(" ")[0]}
+                {ROLE_LABEL[s.role] ?? s.role}: {(s.name ?? "").split(" ")[0] || "Signatário"}
               </span>
             ))}
           </div>
@@ -350,7 +351,7 @@ function SignSheet({
   onSigned: () => void;
 }) {
   const pad = useRef<SignaturePadHandle>(null);
-  const [name, setName] = useState(signer.name.replace(/\s*\(.*\)$/, ""));
+  const [name, setName] = useState((signer.name ?? "").replace(/\s*\(.*\)$/, ""));
   const [cpf, setCpf] = useState(formatDoc(signer.cpf));
   const [agree, setAgree] = useState(false);
   const [empty, setEmpty] = useState(true);
@@ -391,7 +392,7 @@ function SignSheet({
             p_ip: "",
             p_ua: navigator.userAgent.slice(0, 300),
           }),
-          new Promise<never>((_, rej) => setTimeout(() => rej(new Error("timeout")), 1200)),
+          new Promise<never>((_, rej) => setTimeout(() => rej(new Error("timeout")), 6000)),
         ]);
         const { data: res, error: rpcError } = await timeoutRpc;
         if (!rpcError && res?.ok) {
@@ -456,7 +457,7 @@ function SignSheet({
       // Se nenhum tiver sucesso:
       setError("Não foi possível conectar ao servidor de assinaturas. Tente novamente.");
     } catch (e: any) {
-      setError(e.message || "Erro ao registrar assinatura.");
+      setError(e?.message || "Erro ao registrar assinatura.");
     } finally {
       setBusy(false);
     }
@@ -480,7 +481,7 @@ function SignSheet({
           <button
             onClick={onClose}
             disabled={busy}
-            className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-zinc-900 text-zinc-400 hover:text-white transition"
+            className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-zinc-900 text-zinc-400 hover:text-white transition"
             aria-label="Fechar"
           >
             <X className="h-4 w-4" />

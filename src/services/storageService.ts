@@ -45,10 +45,6 @@ const INITIAL_LEADS: Lead[] = [
   }
 ];
 
-const INITIAL_TASKS: Task[] = [
-  { id: '1', title: 'Validar projeto elétrico - Silva', assignee: 'Arthur', deadline: '2023-11-20', completed: false, priority: 'High' }
-];
-
 const INITIAL_PRODUCTS: Product[] = [
   // --- Módulos Existentes ---
   {
@@ -344,56 +340,31 @@ export const storageService = {
       const withTimeout = <T,>(p: Promise<T>, ms = 8000): Promise<T> =>
         Promise.race([p, new Promise<never>((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
 
-      const res = await withTimeout(supabase.from('tasks').select('*') as any).catch(() => ({ data: null, error: true }));
+      // Supabase é a fonte única: o cache local só serve de leitura offline, nunca é reenviado ao banco.
+      const res = await withTimeout(
+        supabase.from('tasks').select('id, data').is('deleted_at', null).order('deadline', { ascending: true }) as any
+      ).catch(() => ({ data: null, error: true }));
       const { data, error } = res as any;
       if (error) { throw new Error('Supabase offline'); }
 
-      const localStr = safeLocalStorage.getItem('quark_tasks');
-      const localData: Task[] = localStr ? JSON.parse(localStr) : [];
-
-      if ((!data || data.length === 0) && localData.length > 0) {
-        try {
-          supabase.auth.getSession().then(({ data: sessionData }) => {
-            if (sessionData?.session) {
-              const batch = localData.map(task => ({ id: task.id, data: task, updated_at: new Date() }));
-              Promise.resolve(supabase.from('tasks').upsert(batch)).catch(() => {});
-            }
-          }).catch(() => {});
-        } catch (_) {}
-        return localData;
-      }
-
-      if (data && data.length > 0) {
-        const parsed = data.map((row: any) => row.data ? { ...row.data, id: row.id } : row);
-        safeLocalStorage.setItem('quark_tasks', JSON.stringify(parsed));
-        return parsed as Task[];
-      }
-      return INITIAL_TASKS;
+      const parsed = (data || []).map((row: any) => ({ ...row.data, id: row.id })) as Task[];
+      safeLocalStorage.setItem('quark_tasks', JSON.stringify(parsed));
+      return parsed;
     } catch {
       const local = safeLocalStorage.getItem('quark_tasks');
-      return local ? JSON.parse(local) : INITIAL_TASKS;
+      return local ? JSON.parse(local) : [];
     }
   },
 
+  /** Lança erro se o banco recusar, para a tela avisar e desfazer. */
   syncTask: async (task: Task) => {
-    try {
-      const current = safeLocalStorage.getItem('quark_tasks');
-      const list: Task[] = current ? JSON.parse(current) : [];
-      const updated = list.some(t => t.id === task.id) ? list.map(t => t.id === task.id ? task : t) : [...list, task];
-      safeLocalStorage.setItem('quark_tasks', JSON.stringify(updated));
-      await supabase.from('tasks').upsert({ id: task.id, data: task, updated_at: new Date() });
-    } catch (err) { console.error(err); }
+    const { error } = await supabase.from('tasks').upsert({ id: task.id, data: task, updated_at: new Date().toISOString() });
+    if (error) throw error;
   },
 
   deleteTask: async (id: string) => {
-    try {
-      const current = safeLocalStorage.getItem('quark_tasks');
-      if (current) {
-        const list = JSON.parse(current) as Task[];
-        safeLocalStorage.setItem('quark_tasks', JSON.stringify(list.filter(t => t.id !== id)));
-      }
-      await supabase.from('tasks').update({ deleted_at: new Date().toISOString() }).eq('id', id);
-    } catch (err) { console.error(err); }
+    const { error } = await supabase.from('tasks').update({ deleted_at: new Date().toISOString() }).eq('id', id);
+    if (error) throw error;
   },
 
   // --- PRODUCTS ---
@@ -457,7 +428,8 @@ export const storageService = {
           name: p.name || 'Usuário',
           email: p.email || '',
           role: (p.role as any) || 'Sales',
-          avatarInitials: p.avatar_initials || 'U'
+          avatarInitials: p.avatar_initials || 'U',
+          phone: p.phone || ''
         }));
         safeLocalStorage.setItem('quark_users', JSON.stringify(users));
         return users;

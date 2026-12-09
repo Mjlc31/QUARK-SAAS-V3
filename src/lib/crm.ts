@@ -106,16 +106,17 @@ export async function convertToClient(o: Opportunity) {
       typeof val === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val);
     const validOppId = o.id && isUuid(o.id) ? o.id : null;
 
-    // Se o valor estiver zerado, tenta recuperar o valor da proposta vinculada
+    // Se o valor estiver zerado, tenta recuperar o valor da proposta vinculada (prioriza aceita)
     if (contractAmount <= 0 && validOppId) {
       try {
-        const { data: prop } = await supabase
+        const { data: props } = await supabase
           .from('proposals')
-          .select('final_price, power_kwp')
+          .select('final_price, power_kwp, status')
           .or(`opportunity_id.eq.${validOppId},lead_id.eq.${validOppId}`)
+          .is('deleted_at', null)
           .order('created_at', { ascending: false })
-          .limit(1)
-          .maybeSingle();
+          .limit(10);
+        const prop = props?.find((p) => p.status === 'aceita') || props?.[0];
         if (prop?.final_price) {
           contractAmount = Number(prop.final_price);
           if (prop.power_kwp && !systemPower) systemPower = Number(prop.power_kwp);
@@ -218,14 +219,23 @@ export async function convertToClient(o: Opportunity) {
     if (fullClient.id) {
       if (o.installation_date || o.system_power) {
         try {
-          await supabase.from("client_intelligence").insert({
-            user_id: currentUserId,
-            client_id: fullClient.id,
-            client_name: fullClient.name,
-            install_start_date: o.installation_date || null,
-            system_size_kw: o.system_power || 0,
-            is_active: true,
-          });
+          const { data: existingIntel } = await supabase
+            .from("client_intelligence")
+            .select("id")
+            .eq("client_id", fullClient.id)
+            .is("deleted_at", null)
+            .limit(1)
+            .maybeSingle();
+          if (!existingIntel) {
+            await supabase.from("client_intelligence").insert({
+              user_id: currentUserId,
+              client_id: fullClient.id,
+              client_name: fullClient.name,
+              install_start_date: o.installation_date || null,
+              system_size_kw: o.system_power || 0,
+              is_active: true,
+            });
+          }
         } catch (_) {}
       }
 

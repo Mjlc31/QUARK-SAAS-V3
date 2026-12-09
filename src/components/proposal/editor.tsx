@@ -36,7 +36,6 @@ import { Badge, Button, Card, CardHeader, Field, ImageField, Input, MoneyInput, 
 import { PROPOSAL_STATUS, ROOF_TYPES } from "@/lib/constants";
 import { useCrmLeads, findLead, logCrmNote, saveQuickLead, getLocalLeadById, type CrmLead } from "@/lib/crm-leads";
 import { servicesOf } from "@/lib/services";
-import { ViewsPill } from "@/components/ProposalViews";
 import { ViewStatus } from "@/components/proposal/ViewStatus";
 import { TrackingCard } from "@/components/proposal/TrackingCard";
 import { MACEIO_TARIFF, effectiveTariff, mergeInputs, toStoredSettings, type KitPreset } from "@/lib/defaults";

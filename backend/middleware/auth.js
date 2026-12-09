@@ -1,9 +1,5 @@
 import { timingSafeEqual } from 'node:crypto';
-import { createClient } from '@supabase/supabase-js';
-import { supabase } from '../services/supabase.js';
-
-const SUPABASE_URL = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || 'https://sumydaewtszecrvdgoku.supabase.co';
-const ANON_KEY = process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY;
+import { SUPABASE_ANON_KEY, supabase, supabaseAs } from '../services/supabase.js';
 
 const bearer = (header) => (typeof header === 'string' ? header.match(/^Bearer\s+(.+)$/i)?.[1] : undefined);
 
@@ -13,15 +9,14 @@ const bearer = (header) => (typeof header === 'string' ? header.match(/^Bearer\s
  * Retorna null para token ausente, inválido ou igual à anon key (que é pública).
  */
 export async function resolveAuth(token) {
-  if (!token || token === ANON_KEY || !ANON_KEY) return null;
+  if (!token || !SUPABASE_ANON_KEY || token === SUPABASE_ANON_KEY || token === process.env.VITE_SUPABASE_ANON_KEY) {
+    return null;
+  }
 
   const { data, error } = await supabase.auth.getUser(token);
   if (error || !data?.user) return null;
 
-  const asUser = createClient(SUPABASE_URL, ANON_KEY, {
-    global: { headers: { Authorization: `Bearer ${token}` } },
-    auth: { persistSession: false, autoRefreshToken: false },
-  });
+  const asUser = supabaseAs(token);
   const [team, profile] = await Promise.all([
     asUser.rpc('is_team_member'),
     asUser.from('client_portal_users').select('id').eq('auth_user_id', data.user.id).maybeSingle(),

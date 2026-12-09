@@ -65,14 +65,17 @@ Analise detalhadamente a imagem da fatura fornecida e extraia exatamente os segu
 }
 Retorne exclusivamente o JSON puro.`;
 
-    const result = await model.generateContent([
-      prompt,
-      {
-        inlineData: {
-          data: cleanBase64,
-          mimeType: mimeType || 'image/jpeg',
+    const result = await Promise.race([
+      model.generateContent([
+        prompt,
+        {
+          inlineData: {
+            data: cleanBase64,
+            mimeType: mimeType || 'image/jpeg',
+          },
         },
-      },
+      ]),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('Gemini OCR timeout (30s)')), 30000)),
     ]);
 
     const responseText = result.response.text();
