@@ -56,6 +56,7 @@ function mapearPropostaParaContrato(proposta, { oportunidade = null, anterior = 
     garantia_linear_anos: prev.garantia_linear_anos || PADROES.garantia_linear_anos,
     garantia_eficiencia: prev.garantia_eficiencia || PADROES.garantia_eficiencia,
     garantia_inversor_anos: prev.garantia_inversor_anos || PADROES.garantia_inversor_anos,
+    garantia_estrutura_anos: prev.garantia_estrutura_anos || PADROES.garantia_estrutura_anos,
     data_assinatura: hoje,
   };
 }
@@ -98,7 +99,7 @@ function paraDocumentoAssinatura({ dados, campos, paragrafos, telefone = '', ema
     deadlines: { purchase: 5, delivery: 20, project: 5, request: 5, install: 15, inspection: 7, docs: 5 },
     warranty: {
       modules: dados.garantia_modulo_anos, linearYears: dados.garantia_linear_anos, linearPct: dados.garantia_eficiencia,
-      inverter: dados.garantia_inversor_anos, structure: 15, cables: 5, box: 1, service: 1,
+      inverter: dados.garantia_inversor_anos, structure: dados.garantia_estrutura_anos || PADROES.garantia_estrutura_anos, cables: 5, box: 1, service: 1,
     },
     lateFee: 2, interest: 1, breachFee: 2, attorneyFee: 20, forum: 'Maceió', forumState: 'Alagoas', copies: 3, extraClauses: '',
     witnesses: [{ name: '', doc: '' }, { name: '', doc: '' }],

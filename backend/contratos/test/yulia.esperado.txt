@@ -2,7 +2,7 @@ CONTRATO DE PRESTAÇÃO DE SERVIÇOS DE FORNECIMENTO DE PROJETO DE ENGENHARIA, I
 CONTRATADA: QUARK ENERGIA, pessoa jurídica de direito privado, inscrita no CNPJ sob o nº 55.138.256/0001-51 localizada na Rua Paulo Henrique Mendes, CEP 57.081-520, neste ato representada por seu Diretor Técnico José Anderson da Silva Alves, brasileiro, inscrito no CPF sob o número: 084.960.164-98.
 CONTRATANTE: YULIA AMARAL ALMEIDA, inscrita no CPF sob o nº: 075.716.334-35, residente e domiciliada no endereço R. JOÃO RODRIGUES SAMPAIO, 50, QD I, CEP: 57046-085 - BARRO DURO - MACEIÓ - AL.
 CLÁUSULA PRIMEIRA - DO OBJETO
-1. O presente contrato tem como objetivo o fornecimento do projeto técnico fotovoltaico, conforme resolução 482 da ANEEL, tratando-se de um sistema com potência instalada de 16,33 kWp, sendo 23 (vinte e três) módulos fotovoltaicos de 710 Wp e 1 (um) Inversor SolPlanet de 15 kW, além de estrutura de fixação para telhado, o registro, acompanhamento e aprovação do projeto junto à concessionária local. Ademais, inclui-se o acompanhamento do procedimento de acesso, testes elétricos, primeira utilização e visita técnica para coleta dos dados necessários para início do projeto.
+1. O presente contrato tem como objetivo o fornecimento do projeto técnico fotovoltaico, conforme a Lei nº 14.300/2022 e a Resolução Normativa nº 1.000/2021 da ANEEL, tratando-se de um sistema com potência instalada de 16,33 kWp, sendo 23 (vinte e três) módulos fotovoltaicos de 710 Wp e 1 (um) Inversor SolPlanet de 15 kW, além de estrutura de fixação para telhado, o registro, acompanhamento e aprovação do projeto junto à concessionária local. Ademais, inclui-se o acompanhamento do procedimento de acesso, testes elétricos, primeira utilização e visita técnica para coleta dos dados necessários para início do projeto.
 CLÁUSULA SEGUNDA - DOS SERVIÇOS
 2. É de competência da CONTRATADA a prestação dos seguintes serviços:
 Memorial descritivo;
@@ -17,7 +17,7 @@ Parecer da visita técnica;
 Manutenção, monitoramento e limpeza gratuita por 1 ano;
 Fornecimento e instalação de materiais elétricos (Quadro CC e Quadro CA);
 Fornecimento e instalação de estrutura para suporte dos   módulos fotovoltaicos;
-Fornecimento e instalação de componentes elétricos para conexão dos módulos FV, quadros CC, inversores e quadro baixa atenção;
+Fornecimento e instalação de componentes elétricos para conexão dos módulos FV, quadros CC, inversores e quadro de baixa tensão;
 Teste de funcionalidade e entrega de conformidade da usina;
 Fornecimento de 23 módulos fotovoltaicos;
 Fornecimento de 1 Inversor.
@@ -28,7 +28,7 @@ CLÁUSULA QUARTA – DOS PRAZOS
 4. Com a assinatura do presente contrato, atribuem-se os seguintes prazos:
 Fornecimento: a aquisição do kit fotovoltaico será feita em até 5 (cinco) dias úteis após a assinatura do contrato. O prazo para entrega é de até 20 (vinte) dias úteis a partir da confirmação do pedido.
 Projeto: Até 5 (cinco) dias úteis a contar da data de assinatura do contrato;
-Formalização: A solicitação de acesso ao sistema de distribuição da concessionária local (Equatorial AL) será feita e o parecer de acesso será aprovado, sendo obtido perante a concessionária local, dando direito a execução do projeto. Dessa forma, a autorização para o início da execução dos serviços (Parecer de Acesso) é ato exclusivo da concessionária local que de acordo com o Resolução nº 482/2012 da ANEEL é de até 15 (quinze) dias após o recebimento de acesso, para central geradora classificada como microgeração distribuída, quando não houver necessidade melhorias ou reforços no sistema de distribuição acessado. Quando houver necessidade de execução de obras de melhoria ou reforço no sistema de distribuição o prazo para emissão do Parecer de Acesso é de até 30 (trinta) dias após o recebimento da solicitação de acesso.
+Formalização: A solicitação de acesso ao sistema de distribuição da concessionária local (Equatorial AL) será feita e o parecer de acesso será aprovado, sendo obtido perante a concessionária local, dando direito a execução do projeto. Dessa forma, a autorização para o início da execução dos serviços (Parecer de Acesso) é ato exclusivo da concessionária local que de acordo com a Resolução Normativa nº 1.000/2021 da ANEEL é de até 15 (quinze) dias após o recebimento de acesso, para central geradora classificada como microgeração distribuída, quando não houver necessidade de melhorias ou reforços no sistema de distribuição acessado. Quando houver necessidade de execução de obras de melhoria ou reforço no sistema de distribuição o prazo para emissão do Parecer de Acesso é de até 30 (trinta) dias após o recebimento da solicitação de acesso.
 Instalação e Comissionamento: em 15 (quinze) dias, a contar da entrega do kit fotovoltaico no local de execução da instalação, salvo condições climáticas adversas que impeçam ou dificultem os serviços.
 Vistoria das instalações de conexão: em até 7 (sete) dias contados da data de solicitação formal junto à Concessionária. A solicitação da vistoria será feita após a aprovação do projeto, emissão do Parecer de Acesso pela Equatorial Alagoas, conclusão da instalação e realização de todos os testes e comissionamento;
 Documentação: em até 5 (cinco) dias úteis após a aprovação da vistoria e liberação para funcionamento pela Equatorial Alagoas.
@@ -39,7 +39,7 @@ CLÁUSULA QUINTA - DAS GARANTIAS
 5.1 A FORNECEDORA (SOU ENERGY), através do fabricante, oferecerá garantia dos módulos solares fotovoltaicos pelo prazo de 15 (quinze) anos contra defeitos de fabricação e garantia linear de produção de 25 (vinte e cinco) anos com entrega mínima de 84% (oitenta e quatro por cento) da capacidade total do módulo.
 5.2 A FORNECEDORA (SOU ENERGY), através do fabricante, oferecerá a garantia do inversor de 10 (dez) anos contra defeitos de fabricação.
 5.3 As garantias das estruturas de fixação em alumínio são de 15 (quinze) anos. Por sua vez, os cabos solares e conectores possuem garantia de 5 (cinco) anos e a caixa de proteção tem garantia de 1 (um) ano contra defeitos de fabricação, por parte dos fabricantes.
-5.4 Os serviços de instalação do sistema têm garantia de 1 (um ano) ano por parte da CONTRATADA.
+5.4 Os serviços de instalação do sistema têm garantia de 1 (um) ano por parte da CONTRATADA.
 5.5 Ocorrerá anulação das garantias se houver intervenção no sistema fotovoltaico pela CONTRATANTE ou por terceiros (sendo eles profissionais ou não) que não forem indicados pela CONTRATADA para instalação do sistema.
 CLÁUSULA SEXTA -DAS OBRIGAÇÕES DA CONTRATADA
 6. A contratada se vincula aos seguintes termos:
@@ -72,14 +72,14 @@ Obras civis.
 CLÁUSULA OITAVA - DA EXTINÇÃO CONTRATUAL
 8. É assegurado às partes rescindir o presente contrato antes do término do prazo.
 8.1 Em caso de inadimplemento por parte do CONTRATANTE quanto ao pagamento dos produtos fornecidos e serviços prestados, deverá incidir, sobre o valor do presente instrumento, multa moratória de 2% (dois por cento), juros de mora de 1% (um por cento) ao mês, além de correção monetária.
-8.2 Em caso de cobrança extrajudicial, devem ser acrescidas custas processuais e 5% (vinte por cento) de honorários advocatícios.
+8.2 Em caso de cobrança extrajudicial, devem ser acrescidas custas processuais e 5% (cinco por cento) de honorários advocatícios.
 8.3 A parte que descumprir qualquer cláusula estabelecida neste instrumento, exceto aquelas relativas ao preço e condições de pagamento, se responsabilizará por multa de 2% (dois por cento) do valor total do presente contrato.
-8.4 Em caso de ação judicial, devem ser acrescidas custas processuais e 10% (vinte por cento) de honorários advocatícios.
+8.4 Em caso de ação judicial, devem ser acrescidas custas processuais e 10% (dez por cento) de honorários advocatícios.
 CLÁUSULA NONA - DAS DISPOSIÇÕES GERAIS
 9. O presente contrato é celebrado em caráter irrevogável e irretratável e obriga as partes e seus eventuais sucessores de qualquer título.
-9.1 A CONTRATADA é pessoa jurídica de direito privado formalmente constituída, de modo que inexiste qualquer espécie de vínculo, inclusive trabalhista, entre os diretores e/ou os funcionários e prepostos das CONTRATADAS e da CONTRATANTE.
+9.1 A CONTRATADA é pessoa jurídica de direito privado formalmente constituída, de modo que inexiste qualquer espécie de vínculo, inclusive trabalhista, entre os diretores e/ou os funcionários e prepostos da CONTRATADA e da CONTRATANTE.
 9.2 Os direitos e obrigações decorrentes do presente contrato não poderão ser cedidos ou transferidos, total ou parcialmente, a terceiros, a qualquer título, salvo por concordância prévia e expressa da outra parte.
-9.3 É vedado à CONTRATADA utilizar o presente objeto contratual em garantias para transações, inclusive bancárias e/ou financeiras de qualquer espécie, efetuarem operação de desconto, negociarem, repassarem ou de qualquer forma cederem os créditos decorrentes da execução desse a bancos, empresas de “factoring” ou terceiros, sem prévia autorização por escrito da CONTRATANTE.
+9.3 É vedado à CONTRATADA utilizar o presente objeto contratual em garantias para transações, inclusive bancárias e/ou financeiras de qualquer espécie, efetuarem operação de desconto, negociarem, repassarem ou de qualquer forma cederem os créditos decorrentes da execução desse a bancos, empresas de “factoring” ou terceiros, ressalvada a antecipação dos recebíveis de cartão de crédito junto à respectiva credenciadora, sem prévia autorização por escrito da CONTRATANTE.
 9.4 Se qualquer disposição deste contrato for declarada ou considerada ilegal, inexequível ou nula, as partes deverão, de comum acordo, alterar este contrato, modificando a referida disposição para torná-la legal e exequível devendo preservar o seu objetivo, ou, se não for possível, substituí-la por outra disposição que seja legal e exequível e atinja objetivo semelhante.
 9.5 O presente contrato não poderá ser, em todo ou em qualquer parte, alterado, modificado ou rescindido oralmente. Qualquer alteração, modificação, rescisão ou renúncia relativa a este contrato, deverá ser feita apenas por instrumento escrito e assinado pelas partes, o qual será parte integrante e inseparável deste contrato.
 9.6 Este instrumento de contrato serve como título executivo extrajudicial, nos termos do inciso III, art.784, do Código de Processo Civil de 2015.
@@ -89,7 +89,7 @@ CLÁUSULA DÉCIMA - DO FORO
 Por estarem assim justos e contratados, firmam o presente instrumento, em três vias de igual teor.
 Maceió/AL, 13 de novembro de 2026.
 ____________________________________
-CONTRATANTEYULIA AMARAL ALMEIDA                                                                                            CPF: 075.716.334-35
+CONTRATANTEYULIA AMARAL ALMEIDACPF: 075.716.334-35
 ____________________________________
 CONTRATADA
 QUARK ENERGIA

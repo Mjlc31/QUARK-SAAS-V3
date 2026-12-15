@@ -12,9 +12,17 @@
     "inversor_potencia_kw": 10
   },
   "tipo_estrutura": "solo",
-  "valor_total": 98500.50,
+  "valor_total": 98500.5,
   "pagamentos": [
-    { "tipo": "pix", "valor": 18500.50 },
-    { "tipo": "financiamento", "valor": 80000, "banco": "Banco do Nordeste" }
-  ]
+    {
+      "tipo": "pix",
+      "valor": 18500.5
+    },
+    {
+      "tipo": "financiamento",
+      "valor": 80000,
+      "banco": "Banco do Nordeste"
+    }
+  ],
+  "fornecedora": "FOTUS"
 }

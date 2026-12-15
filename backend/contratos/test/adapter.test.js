@@ -23,8 +23,9 @@ test('mapeia proposta + oportunidade sem redigitar', () => {
   assert.equal(d.tipo_estrutura, 'telhado cerâmico');
   assert.equal(d.valor_total, 14859.28);
   assert.deepEqual(d.pagamentos, [{ tipo: 'pix', valor: 14859.28 }]);
-  assert.equal(d.fornecedora, 'SOU ENERGY');
-  assert.equal(d.garantia_eficiencia, 84);
+  assert.equal(d.fornecedora, ''); // sem padrão: o vendedor escolhe o fornecedor no modal
+  assert.equal(d.garantia_eficiencia, 80);
+  assert.equal(d.garantia_estrutura_anos, 12);
   assert.equal(d.data_assinatura, '2026-11-13');
 });
 
