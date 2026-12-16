@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
 import { User, ApiResult } from '../types';
-import { supabase } from '../lib/supabaseClient';
+import { finalKey, finalUrl, refreshSessionSingleFlight, supabase } from '../lib/supabaseClient';
 
 interface AuthContextType {
   user: User | null;
@@ -43,7 +43,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   const [isLoading, setIsLoading] = useState(false);
   const [isRecoveryMode, setIsRecoveryMode] = useState(false);
   const [isSupabaseConnected, setIsSupabaseConnected] = useState<boolean>(() => {
-    return Boolean(import.meta.env.VITE_SUPABASE_URL && import.meta.env.VITE_SUPABASE_ANON_KEY);
+    return Boolean(finalUrl && finalKey);
   });
 
   const resolveUserProfile = async (sessionUser: any): Promise<User> => {
@@ -135,35 +135,84 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
     const onAuthExpired = () => {
       setIsSupabaseConnected(false);
+      if (!localStorage.getItem('quark_offline_user')) {
+        setUser(null);
+      }
     };
-    window.addEventListener('quark:auth-expired', onAuthExpired);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        void checkSupabaseConnection();
+      }
+    };
+    const onOnline = () => {
+      void checkSupabaseConnection();
+    };
+    const onOffline = () => {
+      setIsSupabaseConnected(false);
+    };
 
-    const connInterval = setInterval(checkSupabaseConnection, 30000);
+    window.addEventListener('quark:auth-expired', onAuthExpired);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+
+    const connInterval = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void checkSupabaseConnection();
+      }
+    }, 30000);
     return () => {
       subscription.unsubscribe();
       window.removeEventListener('quark:auth-expired', onAuthExpired);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
       clearInterval(connInterval);
     };
   }, []);
 
   const checkSupabaseConnection = async () => {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      setIsSupabaseConnected(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 4000);
     try {
       const { data: sess } = await supabase.auth.getSession();
-      if (!sess?.session?.access_token) {
+      let token = sess?.session?.access_token ?? null;
+      const expiresAtMs = (sess?.session?.expires_at ?? 0) * 1000;
+
+      // Se o JWT estiver expirado ou a menos de 60s de expirar, renova proativamente antes de testar o banco
+      if (token && expiresAtMs > 0 && expiresAtMs - Date.now() < 60_000) {
+        token = await refreshSessionSingleFlight();
+      }
+
+      if (!token) {
         setIsSupabaseConnected(false);
         return;
       }
-      const timeoutPromise = new Promise<{ error: any }>((_, reject) =>
-        setTimeout(() => reject(new Error('timeout')), 4000)
-      );
-      const queryPromise = supabase.from('opportunities').select('id').limit(1);
-      const res = await Promise.race([queryPromise, timeoutPromise]) as any;
-      const error = res?.error;
-      const isConnected = !error || (error.code !== 'PGRST301' && error.code !== '42501' && !error.message?.includes('fetch') && !error.message?.includes('network'));
+
+      const { error } = await supabase
+        .from('opportunities')
+        .select('id', { head: true, count: 'exact' })
+        .limit(1)
+        .abortSignal(controller.signal);
+
+      const isConnected =
+        !error ||
+        (error.code !== 'PGRST301' &&
+          error.code !== '42501' &&
+          !error.message?.includes('fetch') &&
+          !error.message?.includes('network') &&
+          !error.message?.includes('AbortError'));
       setIsSupabaseConnected(isConnected);
       if (!isConnected) console.warn("⚠️ Supabase status notice:", error?.message);
     } catch {
       setIsSupabaseConnected(false);
+    } finally {
+      clearTimeout(timer);
     }
   };
 

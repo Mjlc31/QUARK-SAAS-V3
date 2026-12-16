@@ -257,14 +257,17 @@ const Financial: React.FC = () => {
     // ─── DRE Calculations ─────────────────────────────────────────────────────
     const { data: dreDataRpc } = useFinancialDreSummary({
         startDate: viewMode === 'monthly' ? `${filterYear}-${String(filterMonth).padStart(2, '0')}-01` : `${filterYear}-01-01`,
-        endDate: viewMode === 'monthly' ? new Date(filterYear, filterMonth, 0).toISOString().split('T')[0] : `${filterYear}-12-31`
+        endDate: viewMode === 'monthly' ? new Date(Date.UTC(filterYear, filterMonth, 0)).toISOString().split('T')[0] : `${filterYear}-12-31`
     });
 
     const dre = useMemo(() => {
         // Usa o RPC direto do banco se a migration já foi rodada
         if (dreDataRpc) {
             return {
-                recRes: dreDataRpc.receita_bruta, recCom: 0, recMan: 0, recOut: 0, // agrupados pelo RPC
+                recRes: dreDataRpc.rec_residencial ?? dreDataRpc.receita_bruta,
+                recCom: dreDataRpc.rec_comercial ?? 0,
+                recMan: dreDataRpc.rec_manutencao ?? 0,
+                recOut: dreDataRpc.rec_outros ?? 0,
                 receitaBruta: dreDataRpc.receita_bruta,
                 cpvEq: dreDataRpc.cpv_equipamentos, cpvMO: dreDataRpc.cpv_mao_obra, cpvFr: dreDataRpc.cpv_frete, cpvOut: dreDataRpc.cpv_outros, 
                 cpv: dreDataRpc.cpv_equipamentos + dreDataRpc.cpv_mao_obra + dreDataRpc.cpv_frete + dreDataRpc.cpv_outros,
@@ -861,14 +864,14 @@ const Financial: React.FC = () => {
                                     {pieData.length === 0 ? (
                                         <div className="h-[220px] flex items-center justify-center text-slate-600 text-sm">Sem custos no período</div>
                                     ) : (
-                                        <div className="flex items-center gap-4">
+                                        <div className="flex flex-col sm:flex-row items-center gap-4">
                                             <RechartsPie width={180} height={200}>
                                                 <Pie data={pieData} cx="50%" cy="50%" innerRadius={55} outerRadius={85} paddingAngle={3} dataKey="value">
                                                     {pieData.map((_, i) => <Cell key={i} fill={PIE_COLORS[i % PIE_COLORS.length]} />)}
                                                 </Pie>
                                                 <Tooltip formatter={(v: number) => fmt(v)} contentStyle={{ backgroundColor: '#0d1117', borderColor: '#ffffff1a', borderRadius: '12px' }} />
                                             </RechartsPie>
-                                            <div className="flex-1 space-y-2">
+                                            <div className="w-full sm:flex-1 space-y-2">
                                                 {pieData.map((d, i) => (
                                                     <div key={d.name} className="flex items-center justify-between">
                                                         <div className="flex items-center gap-2">
@@ -1028,9 +1031,9 @@ const Financial: React.FC = () => {
                                     [...filtered]
                                         .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
                                         .map(t => (
-                                            <div key={t.id} className="flex items-center gap-4 px-5 py-4 hover:bg-white/[0.02] transition-colors group">
+                                            <div key={t.id} className="flex flex-wrap sm:flex-nowrap items-center gap-3 sm:gap-4 px-4 sm:px-5 py-4 hover:bg-white/[0.02] transition-colors group">
                                                 <div className={`w-2 h-2 rounded-full flex-shrink-0 ${t.type === 'receita' ? 'bg-lime-500' : t.type === 'custo' ? 'bg-orange-500' : 'bg-red-500'}`} />
-                                                <div className="flex-1 min-w-0">
+                                                <div className="flex-1 min-w-[180px]">
                                                     <p className="text-sm font-medium text-white truncate">{t.description}</p>
                                                     <p className="text-xs text-slate-500">
                                                         {CATEGORY_LABELS[t.category]} · {new Date(t.date + 'T00:00:00').toLocaleDateString('pt-BR')}
@@ -1051,10 +1054,10 @@ const Financial: React.FC = () => {
                                                 <span className={`text-[10px] px-2 py-0.5 rounded border font-bold flex-shrink-0 ${typeColors[t.type]}`}>
                                                     {typeLabels[t.type]}
                                                 </span>
-                                                <span className={`text-sm font-bold font-mono flex-shrink-0 w-32 text-right ${t.type === 'receita' ? 'text-lime-400' : 'text-red-400'}`}>
+                                                <span className={`text-sm font-bold font-mono flex-shrink-0 sm:w-32 text-right ml-auto sm:ml-0 ${t.type === 'receita' ? 'text-lime-400' : 'text-red-400'}`}>
                                                     {t.type === 'receita' ? '+' : '-'} {fmt(t.amount)}
                                                 </span>
-                                                <button onClick={() => handleDelete(t.id)} className="p-1.5 text-slate-700 hover:text-red-400 transition-colors flex-shrink-0 opacity-0 group-hover:opacity-100">
+                                                <button onClick={() => handleDelete(t.id)} aria-label="Excluir lançamento" className="p-2 text-slate-500 sm:text-slate-700 hover:text-red-400 transition-colors flex-shrink-0 sm:opacity-0 sm:group-hover:opacity-100">
                                                     <Trash2 size={14} />
                                                 </button>
                                             </div>
