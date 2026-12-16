@@ -30,6 +30,7 @@ import { useContracts, useCreateContract, useUpdateContractStatus, useDeleteCont
 import { useLeads } from '../hooks/useLeads';
 import { contractKwp, type ContratoData, defaultContrato, type Equipment, contratoBlocks } from '../lib/documents';
 import { formatBrl } from '../lib/receipt';
+import { listarClientesParaContrato } from '../lib/contractLeads';
 import { DocumentView } from '../components/docs/document-view';
 import { supabase } from '../lib/supabaseClient';
 import { downloadContractPdf, type ContractPdfData } from '../lib/contractPdfGenerator';
@@ -89,8 +90,6 @@ export default function ContractsPage() {
   const [searchTerm, setSearchTerm] = useState('');
   const [isModalOpen, setIsModalOpen] = useState(false);
 
-  // Filtros de seleção de Leads no Modal
-  const [leadFilterMode, setLeadFilterMode] = useState<'fechados' | 'todos'>('fechados');
   const [modalTab, setModalTab] = useState<'form' | 'preview'>('form');
   const [previewMode, setPreviewMode] = useState<'visual' | 'texto'>('visual');
 
@@ -139,7 +138,7 @@ export default function ContractsPage() {
   const [paymentConditionText, setPaymentConditionText] = useState('');
   const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
 
-  // Separação de Leads fechados
+  // Contagem informativa de clientes em fechamento (banner); não filtra o seletor
   const closedLeads = useMemo(() => leads.filter(isClosedDeal), [leads]);
 
   // Combobox pesquisável de clientes com digitação e ordenação alfabética (A-Z)
@@ -158,24 +157,11 @@ export default function ContractsPage() {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  // Leads ordenados alfabeticamente (A-Z) e filtrados pela digitação
-  const sortedAndFilteredLeads = useMemo(() => {
-    const base = leadFilterMode === 'fechados'
-      ? (closedLeads.length > 0 ? closedLeads : leads)
-      : leads;
-
-    // Ordenação estrita alfabética A-Z por nome
-    const sorted = [...base].sort((a, b) => (a.name || '').localeCompare(b.name || '', 'pt-BR'));
-
-    if (!leadSearchText.trim()) return sorted;
-    const q = leadSearchText.toLowerCase();
-    return sorted.filter((l) =>
-      (l.name && l.name.toLowerCase().includes(q)) ||
-      (l.cpfCnpj && l.cpfCnpj.includes(q)) ||
-      (l.city && l.city.toLowerCase().includes(q)) ||
-      (l.phone && l.phone.includes(q))
-    );
-  }, [leadFilterMode, closedLeads, leads, leadSearchText]);
+  // Todos os clientes do CRM, em ordem alfabética (A-Z), filtrados pela digitação. Sem filtro de fase.
+  const sortedAndFilteredLeads = useMemo(
+    () => listarClientesParaContrato(leads, leadSearchText),
+    [leads, leadSearchText]
+  );
 
   // Cálculos de KPIs da tela principal
   const allContracts = contracts;
@@ -595,7 +581,6 @@ export default function ContractsPage() {
           <button
             onClick={() => {
               resetForm();
-              setLeadFilterMode(closedLeads.length > 0 ? 'fechados' : 'todos');
               setIsModalOpen(true);
             }}
             className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-lime-500 hover:bg-lime-400 text-zinc-950 font-bold text-xs shadow-lg shadow-lime-500/10 transition"
@@ -610,7 +595,6 @@ export default function ContractsPage() {
       <div
         onClick={() => {
           resetForm();
-          setLeadFilterMode(closedLeads.length > 0 ? 'fechados' : 'todos');
           setIsModalOpen(true);
         }}
         className="group relative cursor-pointer overflow-hidden rounded-2xl bg-zinc-900/80 border border-white/5 p-5 sm:p-6 text-white shadow-xl hover:border-lime-500/30 transition-all duration-200"
@@ -636,7 +620,7 @@ export default function ContractsPage() {
                 Emitir Contrato com Pré-visualização ao Vivo
               </h2>
               <p className="text-xs text-zinc-400 max-w-xl mt-1">
-                Selecione os clientes em fase de fechamento e veja em tempo real o contrato timbrado sendo preenchido automaticamente com dados, valores e kit solar.
+                Selecione qualquer cliente do CRM e veja em tempo real o contrato timbrado sendo preenchido automaticamente com dados, valores e kit solar.
               </p>
             </div>
           </div>
@@ -958,34 +942,9 @@ export default function ContractsPage() {
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                     <label className="text-xs font-bold text-zinc-200 flex items-center gap-1.5">
                       <Sparkles className="w-3.5 h-3.5 text-lime-400" />
-                      Puxar Cliente do Funil de Vendas
+                      Puxar Cliente do CRM
                     </label>
 
-                    {/* Filtro: Fechamento vs Todos */}
-                    <div className="flex items-center gap-1 bg-zinc-950 p-1 rounded-lg border border-zinc-800 text-[11px]">
-                      <button
-                        type="button"
-                        onClick={() => setLeadFilterMode('fechados')}
-                        className={`px-2.5 py-1 rounded-md font-bold transition flex items-center gap-1 ${
-                          leadFilterMode === 'fechados'
-                            ? 'bg-lime-500/20 text-lime-400 border border-lime-500/30'
-                            : 'text-zinc-400 hover:text-white'
-                        }`}
-                      >
-                        ⭐ Venda Fechada / Fechamento ({closedLeads.length})
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setLeadFilterMode('todos')}
-                        className={`px-2.5 py-1 rounded-md font-semibold transition ${
-                          leadFilterMode === 'todos'
-                            ? 'bg-zinc-800 text-white'
-                            : 'text-zinc-500 hover:text-white'
-                        }`}
-                      >
-                        Todos ({leads.length})
-                      </button>
-                    </div>
                   </div>
 
                   {/* Combobox Pesquisável com Digitação e Ordem Alfabética (A-Z) */}
@@ -1022,10 +981,7 @@ export default function ContractsPage() {
                     {isLeadDropdownOpen && (
                       <div className="absolute z-50 left-0 right-0 mt-1 max-h-60 overflow-y-auto rounded-xl bg-zinc-950 border border-zinc-800 shadow-2xl custom-scrollbar py-1 divide-y divide-zinc-900/60">
                         <div className="px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-zinc-500 bg-zinc-900/60 flex items-center justify-between">
-                          <span>Clientes em Ordem Alfabética ({sortedAndFilteredLeads.length})</span>
-                          {leadFilterMode === 'fechados' && (
-                            <span className="text-lime-400 font-semibold">Foco: Fechamento</span>
-                          )}
+                          <span>Todos os clientes do CRM, em ordem alfabética ({sortedAndFilteredLeads.length})</span>
                         </div>
 
                         {sortedAndFilteredLeads.length === 0 ? (
