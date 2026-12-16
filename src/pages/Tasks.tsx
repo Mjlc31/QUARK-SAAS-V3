@@ -322,6 +322,14 @@ const Tasks: React.FC = () => {
                       <div className="flex items-center gap-3 text-xs text-slate-400 mt-2 md:mt-1 flex-wrap">
                         <span className="flex items-center gap-1 bg-white/5 px-2 py-1 rounded"><User size={12} /> {task.assignee.split(' ')[0]}</span>
                         <span className="flex items-center gap-1 bg-white/5 px-2 py-1 rounded"><Clock size={12} /> {formatDay(task.deadline)}</span>
+                        {task.notifyError && !task.completed && (
+                          <span
+                            title={task.notifyError}
+                            className="flex items-center gap-1 px-2 py-1 rounded text-[10px] font-bold bg-amber-500/20 text-amber-300"
+                          >
+                            <AlertCircle size={12} /> Não notificada
+                          </span>
+                        )}
                         <span className={`flex items-center gap-1 px-2 py-1 rounded text-[10px] font-bold ${task.priority === 'High' ? 'bg-red-500/20 text-red-400' :
                             task.priority === 'Medium' ? 'bg-yellow-500/20 text-yellow-400' :
                               'bg-blue-500/20 text-blue-400'
