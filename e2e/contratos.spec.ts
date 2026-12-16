@@ -55,6 +55,9 @@ test("proposta aprovada → modal → editar pagamento → gerar → baixar → 
   await field("CEP").fill("57046085");
   await field("Bairro").fill("Barro Duro");
 
+  // Fornecedor é obrigatório desde a seleção de fornecedor (dado de teste)
+  await page.getByLabel("Fornecedor do kit").fill("FORNECEDOR TESTE");
+
   // Pagamento: 23.867 no cartão 18x com juros + 10.000 no PIX
   const gerar = page.getByTestId("gerar-contrato");
   const parcela = page.getByTestId("parcela");
@@ -63,9 +66,13 @@ test("proposta aprovada → modal → editar pagamento → gerar → baixar → 
   await expect(page.getByTestId("soma-pagamentos")).toHaveText(/23\.867,00 de R\$\s?33\.867,00/);
   await expect(gerar).toBeDisabled(); // soma não bate → bloqueado
   await parcela.first().locator('input[inputmode="decimal"]').nth(1).fill("18");
+  // cartão com juros exige o valor da parcela da maquininha (dado de teste, não é o valor real do contrato)
+  await parcela.first().getByPlaceholder("Valor da parcela").fill("1500");
   await page.getByRole("button", { name: "Adicionar pagamento" }).click();
   await expect(page.getByTestId("soma-pagamentos")).toHaveText(/33\.867,00 de R\$\s?33\.867,00/);
-  await expect(page.getByTestId("previa-31")).toContainText("no cartão de crédito em 18 parcelas com juros; e o valor de R$ 10.000,00 (dez mil reais) à vista, via PIX");
+  // com valor_parcela informado, a cláusula mostra parcelas e total no cartão (regra atual de contrato.js)
+  await expect(page.getByTestId("previa-31")).toContainText("em 18 (dezoito) parcelas mensais, totalizando R$ 27.000,00");
+  await expect(page.getByTestId("previa-31")).toContainText("e o valor de R$ 10.000,00 (dez mil reais) à vista, via PIX");
 
   // Gera
   await expect(gerar).toBeEnabled();
