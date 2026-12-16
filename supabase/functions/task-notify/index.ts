@@ -25,13 +25,38 @@ export const today = () => new Date().toLocaleDateString('en-CA', { timeZone: TZ
 export const brDate = (day: string | null) => (day ? day.slice(0, 10).split('-').reverse().join('/') : 'Sem prazo');
 const firstName = (s: string | null) => (s || '').trim().split(/\s+/)[0].toLowerCase();
 
-/** Responsável: id gravado na tarefa, senão nome exato, senão primeiro nome ("Arthur Duda" → "Arthur Moraes"). */
-export function resolveAssignee(task: Pick<TaskRow, 'assignee' | 'data'>, team: Profile[]) {
+/** Responsável: só pelo id gravado em data.assignee_id. O nome livre (assignee) nunca é usado para achar o perfil. */
+export function resolveAssignee(task: Pick<TaskRow, 'data'>, team: Profile[]): Profile | undefined {
   const id = task.data?.assignee_id;
-  return team.find((p) => p.id === id)
-    ?? team.find((p) => p.name && p.name === task.assignee)
-    ?? team.find((p) => firstName(p.name) && firstName(p.name) === firstName(task.assignee));
+  if (typeof id !== 'string' || !id) return undefined;
+  return team.find((p) => p.id === id);
 }
+
+/** Telefone só com dígitos e DDI 55 quando faltar; null se não tiver DDD + número. */
+export function normalizePhone(phone: string | null | undefined): string | null {
+  let number = (phone || '').replace(/\D/g, '');
+  if (number.length === 10 || number.length === 11) number = `55${number}`;
+  return number.length === 12 || number.length === 13 ? number : null;
+}
+
+export type NotifyPlan = 'skip' | 'send' | 'unassigned' | 'no_phone' | 'invalid_phone';
+
+/** Decide, sem efeito, o que fazer com uma tarefa nova. Só 'send' leva a marcar notified_at, e só após envio real. */
+export function planNewTaskNotify(t: Pick<TaskRow, 'completed' | 'deleted_at' | 'data' | 'notified_at'>, who?: Profile): NotifyPlan {
+  if (t.notified_at || t.deleted_at || t.completed) return 'skip';
+  if (t.data?.notify_whatsapp === false) return 'skip';
+  if (!who) return 'unassigned';
+  if (!who.phone) return 'no_phone';
+  if (!normalizePhone(who.phone)) return 'invalid_phone';
+  return 'send';
+}
+
+/** Texto gravado em notify_error. Nunca inclui telefone, e-mail nem corpo de resposta de terceiros. */
+export const PLAN_ERROR: Record<Exclude<NotifyPlan, 'skip' | 'send'>, string> = {
+  unassigned: 'Responsável não identificado',
+  no_phone: 'Responsável sem telefone no perfil',
+  invalid_phone: 'Telefone do responsável inválido',
+};
 
 const priorityLabel = (p: string | null) => (p === 'High' ? '🔴 URGENTE' : p === 'Medium' ? '🟡 Atenção' : '🟢 Informativo');
 
@@ -39,14 +64,15 @@ const priorityLabel = (p: string | null) => (p === 'High' ? '🔴 URGENTE' : p =
 async function sendWhatsApp(phone: string, text: string) {
   const base = Deno.env.get('EVOLUTION_API_URL');
   if (!base) throw new Error('EVOLUTION_API_URL não configurada');
-  let number = phone.replace(/\D/g, '');
-  if (number.length === 10 || number.length === 11) number = `55${number}`;
+  const number = normalizePhone(phone);
+  if (!number) throw new Error('telefone inválido');
   const res = await fetch(`${base.replace(/\/+$/, '')}/message/sendText/${Deno.env.get('EVOLUTION_INSTANCE') || 'quark'}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', apikey: Deno.env.get('EVOLUTION_API_KEY') || '' },
     body: JSON.stringify({ number, text }),
   });
-  if (!res.ok) throw new Error(`Evolution ${res.status}: ${(await res.text()).slice(0, 200)}`);
+  // corpo da resposta não entra no erro: pode ecoar o número
+  if (!res.ok) throw Object.assign(new Error(`Evolution ${res.status}`), { status: res.status });
 }
 
 const newTaskMessage = (t: TaskRow, who: Profile) =>
@@ -145,22 +171,24 @@ async function syncCalendar(t: TaskRow, who?: Profile) {
 }
 
 async function notifyNew(t: TaskRow, who?: Profile) {
-  if (t.notified_at || t.deleted_at || t.completed) return;
+  const plan = planNewTaskNotify(t, who);
+  if (plan === 'skip') return;
+  if (plan !== 'send') {
+    // sem envio: notified_at fica vazio, para a tela mostrar "não notificada" e o cron tentar de novo na janela de 6h
+    await sb.from('tasks').update({ notify_error: PLAN_ERROR[plan] }).eq('id', t.id);
+    return;
+  }
+  // claim atômico só para o envio real (evita duplicar entre trigger e cron)
   const { data: claimed } = await sb.from('tasks').update({ notified_at: new Date().toISOString() })
     .eq('id', t.id).is('notified_at', null).select('id');
   if (!claimed?.length) return;
-  if (t.data?.notify_whatsapp === false) return;
-  if (!who?.phone) {
-    await sb.from('tasks').update({ notify_error: 'Responsável sem telefone no perfil' }).eq('id', t.id);
-    return;
-  }
   try {
-    await sendWhatsApp(who.phone, newTaskMessage(t, who));
+    await sendWhatsApp(who!.phone!, newTaskMessage(t, who!));
     await sb.from('tasks').update({ notify_error: null }).eq('id', t.id);
   } catch (err) {
-    // libera o claim para o cron tentar de novo (só tarefas das últimas 6h são reprocessadas)
-    await sb.from('tasks').update({ notified_at: null, notify_error: String(err).slice(0, 500) }).eq('id', t.id);
-    console.error('[whatsapp]', t.id, err);
+    // falhou de verdade: solta o claim para o cron tentar de novo
+    await sb.from('tasks').update({ notified_at: null, notify_error: 'Falha no envio do WhatsApp' }).eq('id', t.id);
+    console.error('[whatsapp]', t.id, (err as { status?: number }).status ?? 'erro');
   }
 }
 
@@ -221,9 +249,12 @@ async function resend(req: Request, id: string) {
   const { data: t } = await sb.from('tasks').select(TASK_COLS).eq('id', id).maybeSingle();
   if (!t) return json({ ok: false, error: 'Tarefa não encontrada' }, 404);
   const who = resolveAssignee(t as TaskRow, await loadTeam());
-  if (!who?.phone) return json({ ok: false, error: 'Responsável sem telefone no perfil' }, 422);
+  if (!who) return json({ ok: false, error: PLAN_ERROR.unassigned }, 422);
+  if (!who.phone) return json({ ok: false, error: PLAN_ERROR.no_phone }, 422);
+  if (!normalizePhone(who.phone)) return json({ ok: false, error: PLAN_ERROR.invalid_phone }, 422);
   try {
     await sendWhatsApp(who.phone, newTaskMessage(t as TaskRow, who));
+    await sb.from('tasks').update({ notify_error: null }).eq('id', id);
     return json({ ok: true, whatsappSent: true });
   } catch (err) {
     console.error('[resend]', id, err);

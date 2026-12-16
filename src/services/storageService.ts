@@ -342,12 +342,12 @@ export const storageService = {
 
       // Supabase é a fonte única: o cache local só serve de leitura offline, nunca é reenviado ao banco.
       const res = await withTimeout(
-        supabase.from('tasks').select('id, data').is('deleted_at', null).order('deadline', { ascending: true }) as any
+        supabase.from('tasks').select('id, data, notify_error').is('deleted_at', null).order('deadline', { ascending: true }) as any
       ).catch(() => ({ data: null, error: true }));
       const { data, error } = res as any;
       if (error) { throw new Error('Supabase offline'); }
 
-      const parsed = (data || []).map((row: any) => ({ ...row.data, id: row.id })) as Task[];
+      const parsed = (data || []).map((row: any) => ({ ...row.data, id: row.id, notifyError: row.notify_error ?? null })) as Task[];
       safeLocalStorage.setItem('quark_tasks', JSON.stringify(parsed));
       return parsed;
     } catch {
@@ -358,7 +358,9 @@ export const storageService = {
 
   /** Lança erro se o banco recusar, para a tela avisar e desfazer. */
   syncTask: async (task: Task) => {
-    const { error } = await supabase.from('tasks').upsert({ id: task.id, data: task, updated_at: new Date().toISOString() });
+    // notifyError vem da coluna notify_error, não do JSON: não grava de volta
+    const { notifyError: _notifyError, ...data } = task;
+    const { error } = await supabase.from('tasks').upsert({ id: task.id, data, updated_at: new Date().toISOString() });
     if (error) throw error;
   },
 

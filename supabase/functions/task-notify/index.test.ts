@@ -2,18 +2,50 @@ import { assertEquals } from 'jsr:@std/assert@1';
 
 Deno.env.set('SUPABASE_URL', 'http://localhost');
 Deno.env.set('SUPABASE_SERVICE_ROLE_KEY', 'test');
-const { resolveAssignee, eventBody, brDate, hasValidTaskNotifySecret, handleRequest } = await import('./index.ts');
+const { resolveAssignee, planNewTaskNotify, normalizePhone, PLAN_ERROR, eventBody, brDate, hasValidTaskNotifySecret, handleRequest } = await import('./index.ts');
 
 const team = [
   { id: 'a', name: 'Arthur Moraes', email: 'arthur@x.com', phone: '5582993236678' },
   { id: 'b', name: 'Anderson Alves', email: 'anderson@x.com', phone: '5582991831476' },
+  { id: 'c', name: 'Sem Fone', email: 'semfone@x.com', phone: null },
+  { id: 'd', name: 'Fone Ruim', email: 'ruim@x.com', phone: '12345' },
 ];
+const pending = { completed: false, deleted_at: null, notified_at: null };
 
-Deno.test('resolveAssignee: id, nome exato e primeiro nome', () => {
-  assertEquals(resolveAssignee({ assignee: 'x', data: { assignee_id: 'b' } }, team)?.id, 'b');
-  assertEquals(resolveAssignee({ assignee: 'Anderson Alves', data: {} }, team)?.id, 'b');
-  assertEquals(resolveAssignee({ assignee: 'Arthur Duda', data: {} }, team)?.id, 'a');
-  assertEquals(resolveAssignee({ assignee: 'Consultor Quark', data: {} }, team), undefined);
+Deno.test('resolveAssignee: só pelo id gravado; nome livre não casa', () => {
+  assertEquals(resolveAssignee({ data: { assignee_id: 'b' } }, team)?.id, 'b');
+  // mesmo nome exato ou primeiro nome não devem achar o perfil
+  assertEquals(resolveAssignee({ data: {} }, team), undefined);
+  assertEquals(resolveAssignee({ data: { assignee_id: 'nao-existe' } }, team), undefined);
+});
+
+Deno.test('planNewTaskNotify: com telefone envia; sem telefone, inválido ou sem responsável não envia', () => {
+  assertEquals(planNewTaskNotify({ ...pending, data: { assignee_id: 'a' } }, team[0]), 'send');
+  assertEquals(planNewTaskNotify({ ...pending, data: { assignee_id: 'c' } }, team[2]), 'no_phone');
+  assertEquals(planNewTaskNotify({ ...pending, data: { assignee_id: 'd' } }, team[3]), 'invalid_phone');
+  // assignee que não casa com nenhum perfil (sem id)
+  assertEquals(planNewTaskNotify({ ...pending, assignee: 'Arthur Moraes', data: {} }, resolveAssignee({ data: {} }, team)), 'unassigned');
+});
+
+Deno.test('planNewTaskNotify: já notificada, concluída, excluída ou sem WhatsApp não gera envio nem erro', () => {
+  assertEquals(planNewTaskNotify({ ...pending, notified_at: '2026-12-16T00:00:00Z', data: { assignee_id: 'a' } }, team[0]), 'skip');
+  assertEquals(planNewTaskNotify({ ...pending, completed: true, data: { assignee_id: 'a' } }, team[0]), 'skip');
+  assertEquals(planNewTaskNotify({ ...pending, deleted_at: '2026-12-16', data: { assignee_id: 'a' } }, team[0]), 'skip');
+  assertEquals(planNewTaskNotify({ ...pending, data: { assignee_id: 'c', notify_whatsapp: false } }, team[2]), 'skip');
+});
+
+Deno.test('normalizePhone: aceita com ou sem DDI, rejeita sem DDD', () => {
+  assertEquals(normalizePhone('(82) 99323-6678'), '5582993236678');
+  assertEquals(normalizePhone('5582993236678'), '5582993236678');
+  assertEquals(normalizePhone('12345'), null);
+  assertEquals(normalizePhone(null), null);
+});
+
+Deno.test('mensagens de erro não trazem telefone nem e-mail', () => {
+  for (const msg of Object.values(PLAN_ERROR)) {
+    assertEquals(/\d/.test(msg), false, msg);
+    assertEquals(msg.includes('@'), false, msg);
+  }
 });
 
 Deno.test('eventBody: dia inteiro no dia do prazo, virada de mês', () => {

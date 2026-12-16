@@ -153,6 +153,8 @@ export interface Task {
   /** Lidos pela Edge Function task-notify. */
   assignee_id?: string;
   notify_whatsapp?: boolean;
+  /** Último erro de notificação (coluna notify_error). Nulo = sem erro. Não traz telefone nem e-mail. */
+  notifyError?: string | null;
 }
 
 export type ProductCategory = 'Módulo' | 'Inversor' | 'Estrutura' | 'Cabo' | 'String Box' | 'Disjuntor' | 'Outros';
