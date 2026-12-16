@@ -11,7 +11,8 @@ type Profile = { id: string; name: string | null; email: string | null; phone: s
 type TaskRow = {
   id: string; title: string; assignee: string | null; deadline: string | null; priority: string | null;
   completed: boolean; deleted_at: string | null; created_at: string; data: Record<string, unknown>;
-  notified_at: string | null; calendar_id: string | null; calendar_event_id: string | null; calendar_state: string | null;
+  notified_at: string | null; notify_claimed_at: string | null;
+  calendar_id: string | null; calendar_event_id: string | null; calendar_state: string | null;
 };
 
 const json = (body: unknown, status = 200) =>
@@ -165,9 +166,18 @@ async function syncCalendar(t: TaskRow, who?: Profile) {
     }
     await sb.from('tasks').update({ calendar_id: calendarId, calendar_event_id: ev.id }).eq('id', t.id);
   } catch (err) {
-    await sb.from('tasks').update({ calendar_state: t.calendar_state, notify_error: String(err).slice(0, 500) }).eq('id', t.id);
-    console.error('[calendar]', t.id, err);
+    // texto fixo: o erro original da Google pode trazer e-mail de convidado
+    await sb.from('tasks').update({ calendar_state: t.calendar_state, notify_error: 'Falha ao sincronizar a Google Agenda' }).eq('id', t.id);
+    console.error('[calendar]', t.id, (err as { status?: number }).status ?? 'erro');
   }
+}
+
+/** Claim só segue se ninguém tem um envio em andamento (validade de 5 min; claim vencido é retomado pelo cron). */
+export const CLAIM_TTL_MS = 5 * 60_000;
+export function claimIsFree(t: Pick<TaskRow, 'notified_at' | 'notify_claimed_at'>, nowMs: number): boolean {
+  if (t.notified_at) return false;
+  if (!t.notify_claimed_at) return true;
+  return nowMs - Date.parse(t.notify_claimed_at) > CLAIM_TTL_MS;
 }
 
 async function notifyNew(t: TaskRow, who?: Profile) {
@@ -178,21 +188,25 @@ async function notifyNew(t: TaskRow, who?: Profile) {
     await sb.from('tasks').update({ notify_error: PLAN_ERROR[plan] }).eq('id', t.id);
     return;
   }
-  // claim atômico só para o envio real (evita duplicar entre trigger e cron)
-  const { data: claimed } = await sb.from('tasks').update({ notified_at: new Date().toISOString() })
-    .eq('id', t.id).is('notified_at', null).select('id');
+  // claim em coluna própria: evita duplicar entre trigger e cron sem marcar notified_at antes do envio
+  const now = Date.now();
+  const { data: claimed } = await sb.from('tasks').update({ notify_claimed_at: new Date(now).toISOString() })
+    .eq('id', t.id).is('notified_at', null)
+    .or(`notify_claimed_at.is.null,notify_claimed_at.lt.${new Date(now - CLAIM_TTL_MS).toISOString()}`)
+    .select('id');
   if (!claimed?.length) return;
   try {
     await sendWhatsApp(who!.phone!, newTaskMessage(t, who!));
-    await sb.from('tasks').update({ notify_error: null }).eq('id', t.id);
+    // só aqui a tarefa vira "notificada"
+    await sb.from('tasks').update({ notified_at: new Date().toISOString(), notify_claimed_at: null, notify_error: null }).eq('id', t.id);
   } catch (err) {
-    // falhou de verdade: solta o claim para o cron tentar de novo
-    await sb.from('tasks').update({ notified_at: null, notify_error: 'Falha no envio do WhatsApp' }).eq('id', t.id);
+    // falhou: solta o claim para o cron tentar de novo; notified_at continua vazio
+    await sb.from('tasks').update({ notify_claimed_at: null, notify_error: 'Falha no envio do WhatsApp' }).eq('id', t.id);
     console.error('[whatsapp]', t.id, (err as { status?: number }).status ?? 'erro');
   }
 }
 
-const TASK_COLS = 'id, title, assignee, deadline, priority, completed, deleted_at, created_at, data, notified_at, calendar_id, calendar_event_id, calendar_state';
+const TASK_COLS = 'id, title, assignee, deadline, priority, completed, deleted_at, created_at, data, notified_at, notify_claimed_at, calendar_id, calendar_event_id, calendar_state';
 
 async function loadTeam(): Promise<Profile[]> {
   const { data, error } = await sb.from('profiles').select('id, name, email, phone').neq('role', 'client');

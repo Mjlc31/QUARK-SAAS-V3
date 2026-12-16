@@ -2,7 +2,7 @@ import { assertEquals } from 'jsr:@std/assert@1';
 
 Deno.env.set('SUPABASE_URL', 'http://localhost');
 Deno.env.set('SUPABASE_SERVICE_ROLE_KEY', 'test');
-const { resolveAssignee, planNewTaskNotify, normalizePhone, PLAN_ERROR, eventBody, brDate, hasValidTaskNotifySecret, handleRequest } = await import('./index.ts');
+const { resolveAssignee, planNewTaskNotify, normalizePhone, PLAN_ERROR, claimIsFree, CLAIM_TTL_MS, eventBody, brDate, hasValidTaskNotifySecret, handleRequest } = await import('./index.ts');
 
 const team = [
   { id: 'a', name: 'Arthur Moraes', email: 'arthur@x.com', phone: '5582993236678' },
@@ -32,6 +32,16 @@ Deno.test('planNewTaskNotify: já notificada, concluída, excluída ou sem Whats
   assertEquals(planNewTaskNotify({ ...pending, completed: true, data: { assignee_id: 'a' } }, team[0]), 'skip');
   assertEquals(planNewTaskNotify({ ...pending, deleted_at: '2026-12-16', data: { assignee_id: 'a' } }, team[0]), 'skip');
   assertEquals(planNewTaskNotify({ ...pending, data: { assignee_id: 'c', notify_whatsapp: false } }, team[2]), 'skip');
+});
+
+Deno.test('claim: só com notified_at vazio e sem envio em andamento (ou claim vencido)', () => {
+  const now = Date.parse('2026-12-16T12:00:00Z');
+  const fresh = new Date(now - 60_000).toISOString();
+  const stale = new Date(now - CLAIM_TTL_MS - 1000).toISOString();
+  assertEquals(claimIsFree({ notified_at: null, notify_claimed_at: null }, now), true);
+  assertEquals(claimIsFree({ notified_at: null, notify_claimed_at: fresh }, now), false);
+  assertEquals(claimIsFree({ notified_at: null, notify_claimed_at: stale }, now), true);
+  assertEquals(claimIsFree({ notified_at: '2026-12-16T11:00:00Z', notify_claimed_at: null }, now), false);
 });
 
 Deno.test('normalizePhone: aceita com ou sem DDI, rejeita sem DDD', () => {
