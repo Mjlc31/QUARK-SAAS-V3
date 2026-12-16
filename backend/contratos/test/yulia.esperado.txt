@@ -1,6 +1,6 @@
 CONTRATO DE PRESTAÇÃO DE SERVIÇOS DE FORNECIMENTO DE PROJETO DE ENGENHARIA, INSTALAÇÃO E COMISSIONAMENTO DE KIT DE MICROGERAÇÃO SOLAR CONECTADO À REDE.
 CONTRATADA: QUARK ENERGIA, pessoa jurídica de direito privado, inscrita no CNPJ sob o nº 55.138.256/0001-51 localizada na Rua Paulo Henrique Mendes, CEP 57.081-520, neste ato representada por seu Diretor Técnico José Anderson da Silva Alves, brasileiro, inscrito no CPF sob o número: 084.960.164-98.
-CONTRATANTE: YULIA AMARAL ALMEIDA, inscrita no CPF sob o nº: 075.716.334-35, residente e domiciliada no endereço R. JOÃO RODRIGUES SAMPAIO, 50, QD I, CEP: 57046-085 - BARRO DURO - MACEIÓ - AL.
+CONTRATANTE: CLIENTE EXEMPLO DA SILVA, inscrita no CPF sob o nº: 111.444.777-35, residente e domiciliada no endereço RUA EXEMPLO, 100, APTO 1, CEP: 57000-000 - CENTRO - MACEIÓ - AL.
 CLÁUSULA PRIMEIRA - DO OBJETO
 1. O presente contrato tem como objetivo o fornecimento do projeto técnico fotovoltaico, conforme a Lei nº 14.300/2022 e a Resolução Normativa nº 1.000/2021 da ANEEL, tratando-se de um sistema com potência instalada de 16,33 kWp, sendo 23 (vinte e três) módulos fotovoltaicos de 710 Wp e 1 (um) Inversor SolPlanet de 15 kW, além de estrutura de fixação para telhado, o registro, acompanhamento e aprovação do projeto junto à concessionária local. Ademais, inclui-se o acompanhamento do procedimento de acesso, testes elétricos, primeira utilização e visita técnica para coleta dos dados necessários para início do projeto.
 CLÁUSULA SEGUNDA - DOS SERVIÇOS
@@ -89,7 +89,7 @@ CLÁUSULA DÉCIMA - DO FORO
 Por estarem assim justos e contratados, firmam o presente instrumento, em três vias de igual teor.
 Maceió/AL, 13 de novembro de 2026.
 ____________________________________
-CONTRATANTEYULIA AMARAL ALMEIDACPF: 075.716.334-35
+CONTRATANTECLIENTE EXEMPLO DA SILVACPF: 111.444.777-35
 ____________________________________
 CONTRATADA
 QUARK ENERGIA

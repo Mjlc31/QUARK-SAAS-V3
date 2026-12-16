@@ -13,9 +13,9 @@ const proposta = {
 };
 
 test('mapeia proposta + oportunidade sem redigitar', () => {
-  const d = mapearPropostaParaContrato(proposta, { oportunidade: { cpf_cnpj: '075.716.334-35', address: 'Rua A, 10' }, hoje: '2026-11-13' });
+  const d = mapearPropostaParaContrato(proposta, { oportunidade: { cpf_cnpj: '111.444.777-35', address: 'Rua A, 10' }, hoje: '2026-11-13' });
   assert.equal(d.cliente.nome, 'Gabriel Conde');
-  assert.equal(d.cliente.documento, '075.716.334-35');
+  assert.equal(d.cliente.documento, '111.444.777-35');
   assert.equal(d.cliente.endereco.logradouro, 'Rua A, 10');
   assert.equal(d.cliente.endereco.cidade, 'Maceió');
   assert.equal(d.cliente.endereco.uf, 'AL');
@@ -31,13 +31,13 @@ test('mapeia proposta + oportunidade sem redigitar', () => {
 
 test('reaproveita da versão anterior o que o banco não guarda', () => {
   const anterior = {
-    cliente: { documento: '075.716.334-35', genero: 'f', endereco: { logradouro: 'Rua B', numero: '1', cep: '57000000', bairro: 'Centro', cidade: 'Maceió', uf: 'AL' } },
+    cliente: { documento: '111.444.777-35', genero: 'f', endereco: { logradouro: 'Rua B', numero: '1', cep: '57000000', bairro: 'Centro', cidade: 'Maceió', uf: 'AL' } },
     pagamentos: [{ tipo: 'cartao', valor: 4859.28, parcelas: 10, juros: true }, { tipo: 'pix', valor: 10000 }],
     fornecedora: 'ALDO SOLAR', garantia_modulo_anos: 12,
   };
   const d = mapearPropostaParaContrato(proposta, { anterior });
   assert.equal(d.cliente.genero, 'f');
-  assert.equal(d.cliente.documento, '075.716.334-35');
+  assert.equal(d.cliente.documento, '111.444.777-35');
   assert.equal(d.cliente.endereco.bairro, 'Centro');
   assert.equal(d.pagamentos.length, 2);
   assert.equal(d.fornecedora, 'ALDO SOLAR');
@@ -58,7 +58,7 @@ test('documento para assinatura usa o texto exato do .docx', () => {
   const blocos = blocosAssinatura(['CONTRATO', 'PARTES', 'Cláusula 1 texto longo', 'Maceió/AL, 1 de janeiro de 2027.', '____', 'CONTRATANTE'], 'Maceió/AL, 1 de janeiro de 2027.');
   assert.deepEqual(blocos.map((b) => b.t), ['title', 'h', 'p', 'place']);
   const dados = { sistema: { qtd_modulos: 10, potencia_modulo_wp: 550, qtd_inversores: 1, inversor_marca: 'Growatt', inversor_potencia_kw: 5 }, valor_total: 100 };
-  const campos = { cliente_doc_tipo: 'CPF', cliente_nome: 'FULANA', cliente_doc: '075.716.334-35', cliente_endereco: 'RUA', condicao_pagamento: 'x.', local_data: 'Maceió/AL, 1 de janeiro de 2027.' };
+  const campos = { cliente_doc_tipo: 'CPF', cliente_nome: 'FULANA', cliente_doc: '111.444.777-35', cliente_endereco: 'RUA', condicao_pagamento: 'x.', local_data: 'Maceió/AL, 1 de janeiro de 2027.' };
   const doc = paraDocumentoAssinatura({ dados, campos, paragrafos: ['CONTRATO', 'Maceió/AL, 1 de janeiro de 2027.'], contratoId: 'c1', versao: 2 });
   assert.equal(doc.client.kind, 'pf');
   assert.equal(doc.price, 100);

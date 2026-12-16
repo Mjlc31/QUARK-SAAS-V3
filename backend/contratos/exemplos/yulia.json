@@ -1,14 +1,14 @@
 {
   "cliente": {
-    "nome": "Yulia Amaral Almeida",
-    "documento": "075.716.334-35",
+    "nome": "Cliente Exemplo da Silva",
+    "documento": "111.444.777-35",
     "genero": "f",
     "endereco": {
-      "logradouro": "R. João Rodrigues Sampaio",
-      "numero": "50",
-      "complemento": "QD I",
-      "cep": "57046-085",
-      "bairro": "Barro Duro",
+      "logradouro": "Rua Exemplo",
+      "numero": "100",
+      "complemento": "Apto 1",
+      "cep": "57000-000",
+      "bairro": "Centro",
       "cidade": "Maceió",
       "uf": "AL"
     }

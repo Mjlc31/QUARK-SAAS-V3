@@ -19,7 +19,7 @@ test('CPF e CNPJ', () => {
   assert.ok(!cnpjValido('11222333000182'));
   assert.ok(!cnpjValido('00000000000000'));
   const d = yulia();
-  d.cliente.documento = '075.716.334-36';
+  d.cliente.documento = '111.444.777-36';
   assert.throws(() => montarCampos(d), (e) => e instanceof ErroValidacao && /CPF inválido/.test(e.message));
   d.cliente.documento = '123';
   assert.throws(() => montarCampos(d), ErroValidacao);
@@ -62,7 +62,7 @@ test('PF × PJ e gênero', () => {
   assert.match(montarCampos(semGenero).avisos.join(), /gênero/);
   const pj = montarCampos(empresa());
   assert.equal(pj.campos.cliente_doc_tipo, 'CNPJ');
-  assert.equal(pj.campos.cliente_doc, '11.222.333/0001-81');
+  assert.equal(pj.campos.cliente_doc, '11.444.777/0001-61');
   assert.equal(pj.campos.cliente_domicilio, 'com sede');
   assert.equal(pj.avisos.length, 0);
 });
@@ -101,15 +101,15 @@ test('cartão com juros: total parcelado na 3.1 e diferença na 3.2', () => {
   assert.equal(ext.inteiro(21, 'f'), 'vinte e uma');
 });
 
-test('regressão: texto da Yulia igual ao esperado', () => {
+test('regressão: texto do cliente de exemplo igual ao esperado', () => {
   const { buffer, nomeArquivo } = gerarContrato(yulia());
-  assert.equal(nomeArquivo, 'CONTRATO - YULIA AMARAL ALMEIDA.docx');
+  assert.equal(nomeArquivo, 'CONTRATO - CLIENTE EXEMPLO DA SILVA.docx');
   const esperado = fs.readFileSync(path.join(__dirname, 'yulia.esperado.txt'), 'utf8').trimEnd().split('\n');
   assert.deepEqual(paragrafos(buffer), esperado);
 });
 
 test('regressão: diferenças em relação ao original são só as correções aprovadas', () => {
-  const orig = paragrafos(fs.readFileSync(path.join(raiz, 'referencia/CONTRATO - YULIA AMARAL ALMEIDA.docx')));
+  const orig = paragrafos(fs.readFileSync(path.join(raiz, 'referencia/CONTRATO - CLIENTE EXEMPLO DA SILVA.docx')));
   const ger = paragrafos(gerarContrato(yulia()).buffer);
   const iData = ger.indexOf('Maceió/AL, 13 de novembro de 2026.');
   assert.ok(iData > 0, 'fecho com local e data (correção: o original não tinha data)');
@@ -129,7 +129,7 @@ test('regressão: diferenças em relação ao original são só as correções a
 
 test('regressão: formatação do original preservada (estilos, cabeçalho, rodapé, seções, parágrafos)', () => {
   const g = new PizZip(gerarContrato(yulia()).buffer);
-  const r = new PizZip(fs.readFileSync(path.join(raiz, 'referencia/CONTRATO - YULIA AMARAL ALMEIDA.docx')));
+  const r = new PizZip(fs.readFileSync(path.join(raiz, 'referencia/CONTRATO - CLIENTE EXEMPLO DA SILVA.docx')));
   const norm = (s) => s.replace(/<\?xml[^>]*\?>/, '').replace(/\s+/g, ' ').replace(/> </g, '><').replace(/ xmlns:\w+="[^"]*"/g, '').trim();
   for (const f of ['word/styles.xml', 'word/numbering.xml', 'word/header1.xml', 'word/header2.xml', 'word/footer1.xml', 'word/footer2.xml', 'word/settings.xml', 'word/theme/theme1.xml', 'word/fontTable.xml']) {
     assert.equal(norm(g.file(f).asText()), norm(r.file(f).asText()), f);
