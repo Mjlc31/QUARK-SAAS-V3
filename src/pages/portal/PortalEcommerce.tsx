@@ -80,20 +80,20 @@ const PortalEcommerce: React.FC = () => {
     queryKey: ['portal_products'],
     queryFn: async () => {
       try {
-        const { data, error } = await supabase.from('products').select('*');
+        const { data, error } = await supabase.from('ecommerce_products').select('*').eq('is_active', true);
         if (error || !data || data.length === 0) return mockProducts;
         return data.map(p => ({
           id: p.id,
-          name: p.name || p.model || 'Equipamento Fotovoltaico',
-          category: p.category || 'Módulos',
+          name: p.name || 'Equipamento Fotovoltaico',
+          category: p.category || 'Kits Completos',
           price: Number(p.price) || 0,
           pointsPrice: Math.round((Number(p.price) || 0) * 10),
-          oldPrice: p.old_price ? Number(p.old_price) : undefined,
-          overload: p.overload ? Number(p.overload) : undefined,
-          includesInstall: false,
-          delivery: '7 dias',
+          oldPrice: p.promo_price ? Number(p.promo_price) : undefined,
+          overload: p.overload_percentage ? Number(p.overload_percentage) : undefined,
+          includesInstall: Boolean(p.includes_installation),
+          delivery: p.delivery_days ? `${p.delivery_days} dias` : '15 dias',
           image: 'bg-gradient-to-br from-blue-900 to-zinc-900',
-          desc: p.description || `${p.brand || ''} ${p.power ? p.power + 'W' : ''}`
+          desc: p.description || p.specs || 'Equipamento fotovoltaico certificado'
         }));
       } catch {
         return mockProducts;

@@ -113,10 +113,12 @@ const QuickQuoteStudio: React.FC = () => {
         city: cidadeParam || prev.city,
       }));
     }
-    if (potenciaParam && !isNaN(Number(potenciaParam))) {
+    if (potenciaParam && potenciaParam.trim() !== '' && !isNaN(Number(potenciaParam)) && Number(potenciaParam) > 0) {
       const kw = Number(potenciaParam);
-      const approxModules = Math.round((kw * 1000) / 580);
-      setQ((prev) => ({ ...prev, modules: approxModules > 0 ? approxModules : 0, consumptionKwh: 0 }));
+      setQ((prev) => {
+        const approxModules = Math.round((kw * 1000) / (prev.moduleW || 550));
+        return { ...prev, modules: approxModules > 0 ? approxModules : 0, consumptionKwh: 0 };
+      });
     }
   }, [searchParams]);
 
@@ -231,13 +233,13 @@ const QuickQuoteStudio: React.FC = () => {
       link.href = canvas.toDataURL('image/png');
       link.click();
 
-      if (user?.id) recordXpEvent(user.id, 'proposta', { kwp: quoteResult.kwp });
+      if (user?.id) Promise.resolve(recordXpEvent(user.id, 'proposta', { kwp: quoteResult.kwp })).catch(() => {});
       if (selectedLeadId) {
-        addLeadLog(
+        Promise.resolve(addLeadLog(
           selectedLeadId,
           'Orçamento Rápido (PNG)',
           `Gerou arte ${template === 'story' ? 'Story' : 'Feed'} com ${quoteResult.kwp.toFixed(2)} kWp e economia de ${brl(quoteResult.monthlySavings, 0)}/mês`
-        );
+        )).catch(() => {});
       }
       toast.success('Imagem salva com sucesso em alta definição (1080px)!');
     } catch (err) {
@@ -253,11 +255,8 @@ const QuickQuoteStudio: React.FC = () => {
     try {
       const canvas = await generateCanvas();
       const imgData = canvas.toDataURL('image/jpeg', 0.95);
-      const isStory = template === 'story';
-
-      // Cria PDF nas proporções exatas do elemento
       const pdf = new jsPDF({
-        orientation: isStory ? 'portrait' : 'portrait',
+        orientation: 'portrait',
         unit: 'px',
         format: [currentW, currentH],
       });
@@ -265,7 +264,7 @@ const QuickQuoteStudio: React.FC = () => {
       pdf.addImage(imgData, 'JPEG', 0, 0, currentW, currentH);
       pdf.save(`oferta-${(client.name || 'solar').toLowerCase().replace(/\s+/g, '-')}.pdf`);
 
-      if (user?.id) recordXpEvent(user.id, 'proposta', { kwp: quoteResult.kwp });
+      if (user?.id) Promise.resolve(recordXpEvent(user.id, 'proposta', { kwp: quoteResult.kwp })).catch(() => {});
       toast.success('PDF exportado com sucesso!');
     } catch (err) {
       console.error(err);
@@ -294,15 +293,15 @@ const QuickQuoteStudio: React.FC = () => {
         ? `https://wa.me/${fullPhone}?text=${encodeURIComponent(text)}`
         : `https://wa.me/?text=${encodeURIComponent(text)}`;
 
-      window.open(waUrl, '_blank');
+      window.open(waUrl, '_blank', 'noopener,noreferrer');
 
-      if (user?.id) recordXpEvent(user.id, 'proposta', { kwp: quoteResult.kwp });
+      if (user?.id) Promise.resolve(recordXpEvent(user.id, 'proposta', { kwp: quoteResult.kwp })).catch(() => {});
       if (selectedLeadId) {
-        addLeadLog(
+        Promise.resolve(addLeadLog(
           selectedLeadId,
           'Orçamento Rápido (WhatsApp)',
           `Disparou proposta rápida no WhatsApp com mensagem de oferta e arte baixada.`
-        );
+        )).catch(() => {});
       }
       toast.success('Imagem salva e WhatsApp aberto com texto pronto!');
     } catch (err) {
@@ -687,7 +686,7 @@ const QuickQuoteStudio: React.FC = () => {
             </div>
 
             {/* Resumo da Oferta Embaixo do Preview */}
-            <div className="w-full mt-4 pt-3 border-t border-zinc-800/60 grid grid-cols-3 gap-3 text-center">
+            <div className="w-full mt-4 pt-3 border-t border-zinc-800/60 grid grid-cols-1 sm:grid-cols-3 gap-3 text-center">
               <div className="p-2.5 rounded-xl bg-zinc-950/60 border border-zinc-800/60">
                 <p className="text-[10px] text-zinc-400 font-semibold uppercase">Economia Mensal</p>
                 <p className="text-base font-black text-lime-400 font-mono">{brl(quoteResult.monthlySavings, 0)}</p>

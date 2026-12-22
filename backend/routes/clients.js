@@ -195,6 +195,7 @@ router.post('/', async (req, res) => {
       install_date,
       monthly_avg_kwh: sanitizeNumber(body.monthly_avg_kwh),
       notes: body.notes?.trim() || null,
+      opportunity_id: body.opportunity_id || null,
       is_active: body.is_active !== undefined ? Boolean(body.is_active) : true,
     };
 
@@ -251,13 +252,21 @@ router.post('/', async (req, res) => {
       .single();
 
     if (insErr) {
-      // Se houver conflito de chave única concorrente (23505)
+      // Se houver conflito de chave única concorrente (23505), busca de forma parametrizada (sem interpolação em .or())
       if (insErr.code === '23505') {
-        const { data: fallbackExisting } = await supabase
-          .from('client_portal_users')
-          .select('*')
-          .or(`name.eq.${name}${cpf ? `,cpf.eq.${cpf}` : ''}${email ? `,email.eq.${email}` : ''}`)
-          .maybeSingle();
+        let fallbackExisting = null;
+        if (cpf) {
+          const { data } = await supabase.from('client_portal_users').select('*').eq('cpf', cpf).maybeSingle();
+          fallbackExisting = data;
+        }
+        if (!fallbackExisting && email) {
+          const { data } = await supabase.from('client_portal_users').select('*').eq('email', email).maybeSingle();
+          fallbackExisting = data;
+        }
+        if (!fallbackExisting && name) {
+          const { data } = await supabase.from('client_portal_users').select('*').eq('name', name).maybeSingle();
+          fallbackExisting = data;
+        }
 
         if (fallbackExisting) {
           const { data: merged } = await supabase

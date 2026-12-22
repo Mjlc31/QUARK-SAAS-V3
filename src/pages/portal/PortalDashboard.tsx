@@ -16,12 +16,12 @@ import { useClientTelemetry } from '../../hooks/useClientTelemetry';
 import { useClientProjectTracking, SOLAR_PROJECT_PHASES, getPhasePercentage } from '../../hooks/useProjectTracking';
 
 const fallbackChartData = [
-  { month: 'Mai/26', geracao: 480, consumo: 390 },
-  { month: 'Jun/26', geracao: 450, consumo: 370 },
-  { month: 'Jul/26', geracao: 510, consumo: 410 },
-  { month: 'Ago/26', geracao: 530, consumo: 430 },
-  { month: 'Set/26', geracao: 495, consumo: 405 },
-  { month: 'Out/26', geracao: 520, consumo: 420 },
+  { month: 'Mai/26', geracao: 480, consumo: 390, economia: 456 },
+  { month: 'Jun/26', geracao: 450, consumo: 370, economia: 428 },
+  { month: 'Jul/26', geracao: 510, consumo: 410, economia: 485 },
+  { month: 'Ago/26', geracao: 530, consumo: 430, economia: 504 },
+  { month: 'Set/26', geracao: 495, consumo: 405, economia: 470 },
+  { month: 'Out/26', geracao: 520, consumo: 420, economia: 494 },
 ];
 
 const PortalDashboard: React.FC = () => {
@@ -464,7 +464,7 @@ const PortalDashboard: React.FC = () => {
                       }}
                       labelStyle={{ color: '#94a3b8', fontSize: '11px', marginBottom: '4px' }}
                       formatter={(value: any, name: any) => [
-                        chartMetric === 'brl' ? formatCurrency(Number(value)) : `${value} kWh`,
+                        chartMetric === 'brl' ? formatCurrency(Number(value) || 0) : `${value ?? 0} kWh`,
                         name
                       ]}
                       cursor={{ stroke: '#475569', strokeWidth: 1, strokeDasharray: '4 4' }}

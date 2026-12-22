@@ -36,6 +36,7 @@ export interface User {
   email: string;
   role: UserRole;
   avatarInitials: string;
+  phone?: string;
 }
 
 export interface LeadHistoryLog {
@@ -149,6 +150,11 @@ export interface Task {
   lead_name?: string;
   lead_phone?: string;
   action?: 'procuracao' | 'aluguel' | 'proposta' | string;
+  /** Lidos pela Edge Function task-notify. */
+  assignee_id?: string;
+  notify_whatsapp?: boolean;
+  /** Último erro de notificação (coluna notify_error). Nulo = sem erro. Não traz telefone nem e-mail. */
+  notifyError?: string | null;
 }
 
 export type ProductCategory = 'Módulo' | 'Inversor' | 'Estrutura' | 'Cabo' | 'String Box' | 'Disjuntor' | 'Outros';
