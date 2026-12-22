@@ -122,7 +122,7 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen, onClose }) => {
         ></div>
       )}
 
-      <aside className={`fixed left-0 top-0 h-full w-72 bg-[#09090b] border-r border-white/5 flex flex-col z-50 transition-transform duration-300 lg:translate-x-0 ${isOpen ? 'translate-x-0' : '-translate-x-full'}`}>
+      <aside className={`fixed left-0 top-0 h-full w-72 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] bg-[#09090b] border-r border-white/5 flex flex-col z-50 transition-transform duration-300 lg:translate-x-0 ${isOpen ? 'translate-x-0' : '-translate-x-full'}`}>
         <div className="p-8 pb-8 flex justify-between items-center">
           <div className="flex flex-col gap-2">
             <img src="/LOGOQUARK.png" alt="Quark Energia" className="h-14 w-auto object-contain object-left" />

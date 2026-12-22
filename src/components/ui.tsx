@@ -355,7 +355,7 @@ export function Modal({
             <X className="h-5 w-5" />
           </button>
         </div>
-        <div className="overflow-y-auto px-6 pb-6">{children}</div>
+        <div className={cx("overflow-y-auto px-6", footer ? "pb-6" : "pb-[max(1.5rem,env(safe-area-inset-bottom))]")}>{children}</div>
         {footer && (
           <div className="flex items-center justify-end gap-2 border-t border-white/5 px-6 py-4 pb-[max(1rem,env(safe-area-inset-bottom))]">{footer}</div>
         )}

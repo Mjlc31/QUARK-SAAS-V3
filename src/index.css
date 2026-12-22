@@ -124,6 +124,16 @@
     box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06), 0 12px 32px -16px rgba(0, 0, 0, 0.6);
   }
 
+  /* ── Celular: blur em dezenas de cards faz a rolagem engasgar no iPhone. Fundo quase opaco no lugar. ── */
+  @media (hover: none) and (pointer: coarse) {
+    .glass-panel, .glass, main [class*="backdrop-blur"] {
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
+    }
+    .glass-panel { background-color: rgb(24 24 27 / 0.94); }
+    .glass { background-color: rgb(24 24 27 / 0.9); }
+  }
+
   /* ── Primary CTA button ── */
   .btn-primary {
     @apply bg-quark-brand text-black font-bold transition-all duration-200 ease-out hover:bg-quark-brandHover;

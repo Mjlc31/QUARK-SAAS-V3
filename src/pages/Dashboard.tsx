@@ -730,7 +730,7 @@ const Dashboard: React.FC = () => {
 
         {/* Row 2: Main Chart (Span 2) + Activity Feed (Span 1) */}
         <div className="col-span-2 lg:col-span-2 glass-panel p-6 rounded-2xl border border-white/5">
-          <div className="flex justify-between items-center mb-6">
+          <div className="flex flex-wrap justify-between items-center gap-3 mb-6">
              <div>
                <h3 className="text-lg font-bold text-white tracking-tight">Performance Financeira</h3>
                <p className="text-xs text-zinc-500">Receita Real vs. Oportunidades (Últimos 6 meses)</p>
