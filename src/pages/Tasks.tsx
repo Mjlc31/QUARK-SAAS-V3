@@ -2,14 +2,13 @@ import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { CheckCircle, Clock, Plus, User, AlertCircle, Trash2, X, Calendar as CalendarIcon, Flag, MessageCircle, Mail, Bell, BellOff, List as ListIcon, ChevronLeft, ChevronRight, FileSignature, Zap, Sparkles } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
-import { whatsappUrl } from '../lib/format';
+import { whatsappUrl, formatDateOnlyBR } from '../lib/format';
 import toast from 'react-hot-toast';
 import { AttentionAlerts } from '../components/AttentionAlerts';
 import { supabase } from '../lib/supabaseClient';
 
 // Datas de tarefa são 'YYYY-MM-DD' locais: nunca passar por new Date(str), que interpreta como UTC (dia anterior no Brasil)
 const localDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-const formatDay = (deadline?: string) => deadline ? deadline.slice(0, 10).split('-').reverse().join('/') : 'Sem prazo';
 
 // Fallback se o diretório de perfis não carregar
 const TEAM_MEMBERS = [
@@ -44,7 +43,7 @@ const Tasks: React.FC = () => {
 
   const getNotificationMessage = (taskTitle: string, priority: string, deadline: string, assigneeName: string) => {
     const firstName = assigneeName.split(' ')[0];
-    const dateText = deadline ? formatDay(deadline) : 'Sem data definida';
+    const dateText = formatDateOnlyBR(deadline) ?? 'Sem data definida';
 
     let emoji = '🟢';
     let prefix = 'Informativo';
@@ -321,7 +320,7 @@ const Tasks: React.FC = () => {
                       </div>
                       <div className="flex items-center gap-3 text-xs text-slate-400 mt-2 md:mt-1 flex-wrap">
                         <span className="flex items-center gap-1 bg-white/5 px-2 py-1 rounded"><User size={12} /> {task.assignee.split(' ')[0]}</span>
-                        <span className="flex items-center gap-1 bg-white/5 px-2 py-1 rounded"><Clock size={12} /> {formatDay(task.deadline)}</span>
+                        <span className="flex items-center gap-1 bg-white/5 px-2 py-1 rounded"><Clock size={12} /> {formatDateOnlyBR(task.deadline) ?? 'Sem prazo'}</span>
                         {task.notifyError && !task.completed && (
                           <span
                             title={task.notifyError}

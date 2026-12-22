@@ -1,14 +1,14 @@
 {
   "cliente": {
-    "nome": "Yulia Amaral Almeida",
-    "documento": "075.716.334-35",
+    "nome": "Cliente Exemplo da Silva",
+    "documento": "111.444.777-35",
     "genero": "f",
     "endereco": {
-      "logradouro": "R. João Rodrigues Sampaio",
-      "numero": "50",
-      "complemento": "QD I",
-      "cep": "57046-085",
-      "bairro": "Barro Duro",
+      "logradouro": "Rua Exemplo",
+      "numero": "100",
+      "complemento": "Apto 1",
+      "cep": "57000-000",
+      "bairro": "Centro",
       "cidade": "Maceió",
       "uf": "AL"
     }
@@ -22,8 +22,22 @@
   },
   "valor_total": 33867,
   "pagamentos": [
-    { "tipo": "cartao", "valor": 23867, "parcelas": 18, "juros": true },
-    { "tipo": "pix", "valor": 10000 }
+    {
+      "tipo": "cartao",
+      "valor": 23867,
+      "parcelas": 18,
+      "juros": true
+    },
+    {
+      "tipo": "pix",
+      "valor": 10000
+    }
   ],
-  "data_assinatura": "2026-11-13"
+  "data_assinatura": "2026-11-13",
+  "fornecedora": "SOU ENERGY",
+  "garantia_modulo_anos": 15,
+  "garantia_linear_anos": 25,
+  "garantia_eficiencia": 84,
+  "garantia_inversor_anos": 10,
+  "garantia_estrutura_anos": 15
 }
