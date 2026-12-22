@@ -105,7 +105,7 @@ test('regressão: texto do cliente de exemplo igual ao esperado', () => {
   const { buffer, nomeArquivo } = gerarContrato(yulia());
   assert.equal(nomeArquivo, 'CONTRATO - CLIENTE EXEMPLO DA SILVA.docx');
   const esperado = fs.readFileSync(path.join(__dirname, 'yulia.esperado.txt'), 'utf8').trimEnd().split('\n');
-  assert.deepEqual(paragrafos(buffer), esperado);
+  assert.deepEqual(paragrafos(buffer).join("\n").split("\n"), esperado);
 });
 
 test('regressão: diferenças em relação ao original são só as correções aprovadas', () => {

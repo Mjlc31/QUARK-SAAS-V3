@@ -394,7 +394,8 @@ export function signersFor(kind: DocKind, data: DocData): SignerSpec[] {
 
 /* ------------------------------------------------------------- texto */
 
-export type Block = { t: "title" | "sub" | "h" | "p" | "li" | "place"; text: string };
+/** `num`/`runs` vêm do contrato gerado a partir do .docx: rótulo da lista ("a.", "I.") e trechos em negrito. */
+export type Block = { t: "title" | "sub" | "h" | "p" | "li" | "place"; text: string; num?: string; runs?: { text: string; b?: boolean }[] };
 
 const blank = (v: string | null | undefined, size = 18) => (v && v.trim() ? v.trim() : "_".repeat(size));
 

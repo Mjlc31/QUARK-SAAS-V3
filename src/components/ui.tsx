@@ -4,6 +4,7 @@ import clsx, { type ClassValue } from "clsx";
 import { extendTailwindMerge } from "tailwind-merge";
 import { Loader2, X } from "lucide-react";
 import { forwardRef, useEffect, useId, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { brl, fmtNum } from "@/lib/pricing";
 import { parseNumber } from "@/lib/format";
 import { CharacterArt, presetId } from "./avatars";
@@ -334,7 +335,8 @@ export function Modal({
   }, [open, onClose]);
 
   if (!open) return null;
-  return (
+  // Portal: ancestral com transform (ex.: animate-fade-up da página) prende o `fixed` e joga o modal para fora da tela
+  return createPortal(
     <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-6" role="dialog" aria-modal="true" aria-labelledby={id}>
       <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={onClose} />
       <div
@@ -355,12 +357,13 @@ export function Modal({
             <X className="h-5 w-5" />
           </button>
         </div>
-        <div className="overflow-y-auto px-6 pb-6">{children}</div>
+        <div className={cx("overflow-y-auto px-6", footer ? "pb-6" : "pb-[max(1.5rem,env(safe-area-inset-bottom))]")}>{children}</div>
         {footer && (
           <div className="flex items-center justify-end gap-2 border-t border-white/5 px-6 py-4 pb-[max(1rem,env(safe-area-inset-bottom))]">{footer}</div>
         )}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

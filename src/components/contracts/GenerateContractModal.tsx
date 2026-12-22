@@ -4,8 +4,6 @@ import { toast } from "react-hot-toast";
 import { Badge, Button, Field, Input, Modal, MoneyInput, NumberInput, Segmented, Select, Skeleton, Switch, Textarea, cx } from "@/components/ui";
 import { digits, formatCep, formatDoc, isValidDoc } from "@/lib/br";
 
-const BACKEND_URL: string = import.meta.env.VITE_BACKEND_URL || "http://localhost:3001";
-
 /* ------------------------------------------------------------------ tipos (espelham backend/contratos/README.md) */
 
 type PaymentType = "pix" | "transferencia" | "cartao" | "boleto" | "financiamento" | "texto";
@@ -25,11 +23,11 @@ export interface ContractInput {
   garantia_estrutura_anos: number;
   data_assinatura: string;
 }
-type ContractStatus = "rascunho" | "gerado" | "enviado_assinatura" | "assinado";
+export type ContractStatus = "rascunho" | "gerado" | "enviado_assinatura" | "assinado";
 interface Version { id: string; version: number; status: ContractStatus; warnings: string[]; pdf_path: string | null; docx_path: string | null; created_at: string }
 interface Preview { campos: Record<string, string | boolean> | null; avisos: string[]; erro?: string }
 
-const STATUS: Record<ContractStatus, { label: string; cls: string }> = {
+export const STATUS: Record<ContractStatus, { label: string; cls: string }> = {
   rascunho: { label: "Rascunho", cls: "bg-zinc-800 text-zinc-300 ring-white/10" },
   gerado: { label: "Gerado", cls: "bg-sky-500/10 text-sky-300 ring-sky-400/20" },
   enviado_assinatura: { label: "Aguardando assinatura", cls: "bg-amber-500/10 text-amber-300 ring-amber-400/20" },
@@ -40,14 +38,15 @@ const PAYMENT_LABEL: Record<PaymentType, string> = {
 };
 const brl = (v: number) => v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 
-async function api<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${BACKEND_URL}/api/contratos${path}`, { ...init, headers: { "content-type": "application/json", ...init?.headers } });
+export async function api<T>(path: string, init?: RequestInit): Promise<T> {
+  // Mesma origem: função serverless em produção (api/contratos.js), proxy do Vite para o Express em dev.
+  const res = await fetch(`/api/contratos${path}`, { ...init, headers: { "content-type": "application/json", ...init?.headers } });
   const body = await res.json().catch(() => ({}));
   if (!res.ok) throw Object.assign(new Error(body.error || `Erro ${res.status}`), { status: res.status });
   return body as T;
 }
 
-async function download(id: string, formato: "docx" | "pdf") {
+export async function download(id: string, formato: "docx" | "pdf") {
   try {
     const { url } = await api<{ url: string }>(`/${id}/download?formato=${formato}`);
     const a = document.createElement("a");
@@ -60,7 +59,7 @@ async function download(id: string, formato: "docx" | "pdf") {
 
 /* ------------------------------------------------------------------ modal */
 
-export function GenerateContractModal({ proposalId, open, onClose }: { proposalId: string; open: boolean; onClose: () => void }) {
+export function GenerateContractModal({ proposalId, open, onClose, onChanged }: { proposalId: string; open: boolean; onClose: () => void; /** Avisa quem lista os contratos que algo mudou (nova versão, envio). */ onChanged?: () => void }) {
   const [dados, setDados] = useState<ContractInput | null>(null);
   const [versoes, setVersoes] = useState<Version[]>([]);
   const [fornecedores, setFornecedores] = useState<string[]>([]);
@@ -69,13 +68,14 @@ export function GenerateContractModal({ proposalId, open, onClose }: { proposalI
   const [generating, setGenerating] = useState(false);
   const [lastWarnings, setLastWarnings] = useState<string[]>([]);
   const [signLink, setSignLink] = useState("");
+  const [avisosProposta, setAvisosProposta] = useState<string[]>([]);
 
   useEffect(() => {
     if (!open) return;
     setLoadError("");
     setSignLink("");
-    api<{ dados: ContractInput; versoes: Version[]; fornecedores?: string[] }>(`/${proposalId}/preview-dados`)
-      .then((r) => { setDados(r.dados); setVersoes(r.versoes); setFornecedores(r.fornecedores ?? []); })
+    api<{ dados: ContractInput; versoes: Version[]; fornecedores?: string[]; avisos?: string[] }>(`/${proposalId}/preview-dados`)
+      .then((r) => { setDados(r.dados); setVersoes(r.versoes); setFornecedores(r.fornecedores ?? []); setAvisosProposta((r.avisos ?? []).filter((a) => a.startsWith("proposta ainda não aprovada"))); })
       .catch((e) => setLoadError(e.message));
   }, [open, proposalId]);
 
@@ -113,6 +113,7 @@ export function GenerateContractModal({ proposalId, open, onClose }: { proposalI
       setVersoes((v) => [r.contrato, ...v]);
       setLastWarnings(r.avisos);
       toast.success(`Contrato v${r.contrato.version} gerado`);
+      onChanged?.();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Não foi possível gerar o contrato");
     } finally {
@@ -126,6 +127,7 @@ export function GenerateContractModal({ proposalId, open, onClose }: { proposalI
       setVersoes((list) => list.map((x) => (x.id === v.id ? { ...x, status: "enviado_assinatura" } : x)));
       setSignLink(`${window.location.origin}/assinar/${r.sign_token}`);
       toast.success("Enviado para assinatura");
+      onChanged?.();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Falha ao enviar para assinatura");
     }
@@ -136,18 +138,19 @@ export function GenerateContractModal({ proposalId, open, onClose }: { proposalI
       open={open}
       onClose={onClose}
       size="lg"
-      title="Gerar contrato"
-      subtitle="Dados puxados da proposta aprovada. Confira, ajuste se precisar e gere."
+      title={versoes.length ? `Editar contrato · v${versoes[0].version}` : "Gerar contrato"}
+      subtitle={versoes.length ? "Os dados abaixo são os da última versão. Ao salvar, o contrato anterior fica no histórico." : "Dados puxados da proposta aprovada. Confira, ajuste se precisar e gere."}
       footer={
         <>
           <Button variant="secondary" onClick={onClose}>Fechar</Button>
           <Button onClick={gerar} loading={generating} disabled={!canGenerate} data-testid="gerar-contrato">
-            <FileSignature className="h-4 w-4" /> {versoes.length ? `Gerar versão ${versoes[0].version + 1}` : "Gerar contrato"}
+            <FileSignature className="h-4 w-4" /> {versoes.length ? `Salvar alterações (v${versoes[0].version + 1})` : "Gerar contrato"}
           </Button>
         </>
       }
     >
       {loadError && <Alert>{loadError}</Alert>}
+      {avisosProposta.map((a) => <p key={a} className="mb-4 flex gap-2 rounded-xl bg-amber-500/10 px-3 py-2 text-sm text-amber-200 ring-1 ring-amber-400/20"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />{a.charAt(0).toUpperCase() + a.slice(1)}.</p>)}
       {!dados && !loadError && <div className="space-y-3"><Skeleton className="h-10" /><Skeleton className="h-40" /><Skeleton className="h-24" /></div>}
       {dados && (
         <div className="space-y-6">
@@ -293,7 +296,7 @@ export function GenerateContractModal({ proposalId, open, onClose }: { proposalI
                   <Badge className={STATUS[v.status].cls}>{STATUS[v.status].label}</Badge>
                   <span className="flex-1 text-xs text-zinc-500">{new Date(v.created_at).toLocaleString("pt-BR")}</span>
                   <Button size="sm" variant="secondary" disabled={!v.docx_path} onClick={() => download(v.id, "docx")}><Download className="h-4 w-4" /> DOCX</Button>
-                  <Button size="sm" variant="secondary" disabled={!v.pdf_path} title={v.pdf_path ? undefined : "PDF indisponível nesta versão"} onClick={() => download(v.id, "pdf")}><Download className="h-4 w-4" /> PDF</Button>
+                  {v.pdf_path && <Button size="sm" variant="secondary" onClick={() => download(v.id, "pdf")}><Download className="h-4 w-4" /> PDF</Button>}
                   {v.status === "gerado" && <Button size="sm" onClick={() => enviarAssinatura(v)}><Send className="h-4 w-4" /> Enviar para assinatura</Button>}
                 </div>
               ))}
