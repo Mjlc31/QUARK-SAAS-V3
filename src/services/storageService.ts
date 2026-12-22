@@ -342,12 +342,12 @@ export const storageService = {
 
       // Supabase é a fonte única: o cache local só serve de leitura offline, nunca é reenviado ao banco.
       const res = await withTimeout(
-        supabase.from('tasks').select('id, data').is('deleted_at', null).order('deadline', { ascending: true }) as any
+        supabase.from('tasks').select('id, data, notify_error').is('deleted_at', null).order('deadline', { ascending: true }) as any
       ).catch(() => ({ data: null, error: true }));
       const { data, error } = res as any;
       if (error) { throw new Error('Supabase offline'); }
 
-      const parsed = (data || []).map((row: any) => ({ ...row.data, id: row.id })) as Task[];
+      const parsed = (data || []).map((row: any) => ({ ...row.data, id: row.id, notifyError: row.notify_error ?? null })) as Task[];
       safeLocalStorage.setItem('quark_tasks', JSON.stringify(parsed));
       return parsed;
     } catch {
@@ -358,7 +358,9 @@ export const storageService = {
 
   /** Lança erro se o banco recusar, para a tela avisar e desfazer. */
   syncTask: async (task: Task) => {
-    const { error } = await supabase.from('tasks').upsert({ id: task.id, data: task, updated_at: new Date().toISOString() });
+    // notifyError vem da coluna notify_error, não do JSON: não grava de volta
+    const { notifyError: _notifyError, ...data } = task;
+    const { error } = await supabase.from('tasks').upsert({ id: task.id, data, updated_at: new Date().toISOString() });
     if (error) throw error;
   },
 
@@ -564,10 +566,36 @@ export const storageService = {
   },
 
   // --- STORAGE (Arquivos) ---
-  uploadFile: async (bucket: string, path: string, fileBlob: Blob): Promise<string | null> => {
+  getSignedUrl: async (bucket: string, path: string, expiresIn = 300): Promise<string | null> => {
     try {
-      const { error } = await supabase.storage.from(bucket).upload(path, fileBlob, { upsert: true });
+      const { data, error } = await supabase.storage.from(bucket).createSignedUrl(path, expiresIn);
       if (error) throw error;
+      return data?.signedUrl || null;
+    } catch (err) {
+      console.error('⚠️ Erro ao gerar URL assinada:', err);
+      return null;
+    }
+  },
+
+  uploadFile: async (bucket: string, path: string, fileBlob: Blob): Promise<string | null> => {
+    const PRIVATE_BUCKETS = new Set([
+      'proposals_pdf',
+      'client_portal_docs',
+      'crm_docs',
+      'engineering_docs',
+      'attachments',
+      'whatsapp_media',
+      'support_tickets',
+      'contratos',
+      'faturas',
+    ]);
+    try {
+      const { error } = await supabase.storage.from(bucket).upload(path, fileBlob, { upsert: false });
+      if (error) throw error;
+      if (PRIVATE_BUCKETS.has(bucket)) {
+        const { data } = await supabase.storage.from(bucket).createSignedUrl(path, 3600);
+        return data?.signedUrl || path;
+      }
       const { data: { publicUrl } } = supabase.storage.from(bucket).getPublicUrl(path);
       return publicUrl;
     } catch (err) {

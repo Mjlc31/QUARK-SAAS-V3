@@ -4,6 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const PizZip = require('pizzip');
 const { gerarContrato, montarCampos, condicaoPagamento, cpfValido, cnpjValido, ErroValidacao } = require('../lib/contrato');
+const ext = require('../lib/extenso');
 const { paragrafos } = require('../lib/texto');
 
 const raiz = path.join(__dirname, '..');
@@ -18,7 +19,7 @@ test('CPF e CNPJ', () => {
   assert.ok(!cnpjValido('11222333000182'));
   assert.ok(!cnpjValido('00000000000000'));
   const d = yulia();
-  d.cliente.documento = '075.716.334-36';
+  d.cliente.documento = '111.444.777-36';
   assert.throws(() => montarCampos(d), (e) => e instanceof ErroValidacao && /CPF inválido/.test(e.message));
   d.cliente.documento = '123';
   assert.throws(() => montarCampos(d), ErroValidacao);
@@ -61,7 +62,7 @@ test('PF × PJ e gênero', () => {
   assert.match(montarCampos(semGenero).avisos.join(), /gênero/);
   const pj = montarCampos(empresa());
   assert.equal(pj.campos.cliente_doc_tipo, 'CNPJ');
-  assert.equal(pj.campos.cliente_doc, '11.222.333/0001-81');
+  assert.equal(pj.campos.cliente_doc, '11.444.777/0001-61');
   assert.equal(pj.campos.cliente_domicilio, 'com sede');
   assert.equal(pj.avisos.length, 0);
 });
@@ -82,32 +83,53 @@ test('cláusula 3.1 para cada forma de pagamento', () => {
   assert.equal(condicaoPagamento([{ tipo: 'transferencia', valor: 1 }]), 'o valor de R$ 1,00 (um real) à vista, via transferência bancária, diretamente para a CONTRATADA, no ato da assinatura deste contrato.');
 });
 
-test('regressão: texto da Yulia igual ao esperado', () => {
+test('cartão com juros: total parcelado na 3.1 e diferença na 3.2', () => {
+  const d = { ...empresa(), valor_total: 31200, pagamentos: [{ tipo: 'cartao', valor: 31200, parcelas: 21, juros: true, valor_parcela: 1796.04 }] };
+  const { campos, avisos } = montarCampos(d);
+  assert.equal(campos.condicao_pagamento, 'o valor de R$ 31.200,00 (trinta e um mil e duzentos reais) por meio de cartão de crédito, em 21 (vinte e uma) parcelas mensais, totalizando R$ 37.716,84 (trinta e sete mil setecentos e dezesseis reais e oitenta e quatro centavos), no ato da assinatura deste contrato.');
+  assert.equal(campos.tem_juros, true);
+  assert.equal(campos.juros_valor, 'R$ 6.516,84');
+  assert.deepEqual(avisos, []);
+  const texto = paragrafos(gerarContrato(d).buffer);
+  assert.ok(texto.includes('3.2. A diferença de R$ 6.516,84 (seis mil quinhentos e dezesseis reais e oitenta e quatro centavos) entre o valor total do sistema e o total parcelado corresponde aos juros e encargos do parcelamento no cartão de crédito, de responsabilidade do CONTRATANTE, em razão da sua opção pelo pagamento parcelado.'));
+  assert.ok(texto.some((p) => p.startsWith('5.1 A FORNECEDORA (FOTUS)')));
+  assert.ok(texto.some((p) => p.includes('alumínio são de 12 (doze) anos')));
+  // sem juros não há 3.2; parcela que não cobre o valor é recusada; sem fornecedor é recusado
+  assert.ok(!paragrafos(gerarContrato(empresa()).buffer).some((p) => p.startsWith('3.2')));
+  assert.throws(() => montarCampos({ ...d, pagamentos: [{ ...d.pagamentos[0], valor_parcela: 1000 }] }), /abaixo do valor/);
+  assert.throws(() => montarCampos({ ...d, fornecedora: '' }), /fornecedora/);
+  assert.equal(ext.inteiro(21, 'f'), 'vinte e uma');
+});
+
+test('regressão: texto do cliente de exemplo igual ao esperado', () => {
   const { buffer, nomeArquivo } = gerarContrato(yulia());
-  assert.equal(nomeArquivo, 'CONTRATO - YULIA AMARAL ALMEIDA.docx');
+  assert.equal(nomeArquivo, 'CONTRATO - CLIENTE EXEMPLO DA SILVA.docx');
   const esperado = fs.readFileSync(path.join(__dirname, 'yulia.esperado.txt'), 'utf8').trimEnd().split('\n');
   assert.deepEqual(paragrafos(buffer), esperado);
 });
 
 test('regressão: diferenças em relação ao original são só as correções aprovadas', () => {
-  const orig = paragrafos(fs.readFileSync(path.join(raiz, 'referencia/CONTRATO - YULIA AMARAL ALMEIDA.docx')));
+  const orig = paragrafos(fs.readFileSync(path.join(raiz, 'referencia/CONTRATO - CLIENTE EXEMPLO DA SILVA.docx')));
   const ger = paragrafos(gerarContrato(yulia()).buffer);
   const iData = ger.indexOf('Maceió/AL, 13 de novembro de 2026.');
   assert.ok(iData > 0, 'fecho com local e data (correção: o original não tinha data)');
   const semData = ger.filter((_, i) => i !== iData);
-  const corrigidos = { 2: 'qualificação PF', 4: 'vírgula decimal, "de 710 Wp", "15 kW"', 24: 'extenso sem "e" sobrando', 25: 'cláusula 3.1 montada', 90: 'CPF em vez de CNPJ na assinatura' };
+  // 15/12/2026: Arthur aprovou Lei 14.300/REN 1.000, "baixa tensão", "1 (um) ano", extenso de 5%/10%, "da CONTRATADA",
+  // exceção de recebíveis de cartão na 9.3 e assinatura com nome e documento em linhas próprias.
+  const corrigidos = {
+    2: 'qualificação PF', 4: 'vírgula decimal, "de 710 Wp", "15 kW", Lei 14.300', 19: 'quadro de baixa tensão', 24: 'extenso sem "e" sobrando',
+    25: 'cláusula 3.1 montada', 30: 'REN 1.000 e "de melhorias"', 41: '1 (um) ano', 74: '5% (cinco)', 76: '10% (dez)', 79: 'da CONTRATADA',
+    81: 'recebíveis de cartão', 90: 'CPF em vez de CNPJ e quebra de linha na assinatura',
+  };
   assert.equal(semData.length, orig.length);
   const diffs = semData.map((p, i) => (p !== orig[i] ? i : -1)).filter((i) => i >= 0);
   assert.deepEqual(diffs, Object.keys(corrigidos).map(Number));
-  // Texto jurídico pendente de revisão continua exatamente como no original
-  for (const trecho of ['resolução 482 da ANEEL', '(vinte por cento)', 'Projeto:']) {
-    assert.equal(ger.join('\n').split(trecho).length, orig.join('\n').split(trecho).length, trecho);
-  }
+  for (const trecho of ['482', '(vinte por cento)', 'baixa atenção', 'CONTRATADAS']) assert.ok(!ger.join('\n').includes(trecho), trecho);
 });
 
 test('regressão: formatação do original preservada (estilos, cabeçalho, rodapé, seções, parágrafos)', () => {
   const g = new PizZip(gerarContrato(yulia()).buffer);
-  const r = new PizZip(fs.readFileSync(path.join(raiz, 'referencia/CONTRATO - YULIA AMARAL ALMEIDA.docx')));
+  const r = new PizZip(fs.readFileSync(path.join(raiz, 'referencia/CONTRATO - CLIENTE EXEMPLO DA SILVA.docx')));
   const norm = (s) => s.replace(/<\?xml[^>]*\?>/, '').replace(/\s+/g, ' ').replace(/> </g, '><').replace(/ xmlns:\w+="[^"]*"/g, '').trim();
   for (const f of ['word/styles.xml', 'word/numbering.xml', 'word/header1.xml', 'word/header2.xml', 'word/footer1.xml', 'word/footer2.xml', 'word/settings.xml', 'word/theme/theme1.xml', 'word/fontTable.xml']) {
     assert.equal(norm(g.file(f).asText()), norm(r.file(f).asText()), f);

@@ -9,7 +9,7 @@ const BACKEND_URL: string = import.meta.env.VITE_BACKEND_URL || "http://localhos
 /* ------------------------------------------------------------------ tipos (espelham backend/contratos/README.md) */
 
 type PaymentType = "pix" | "transferencia" | "cartao" | "boleto" | "financiamento" | "texto";
-interface Payment { tipo: PaymentType; valor?: number; parcelas?: number; juros?: boolean; banco?: string; texto?: string }
+interface Payment { tipo: PaymentType; valor?: number; parcelas?: number; juros?: boolean; valor_parcela?: number; banco?: string; texto?: string }
 interface Address { logradouro: string; numero: string; complemento: string; cep: string; bairro: string; cidade: string; uf: string }
 export interface ContractInput {
   cliente: { nome: string; documento: string; genero: "" | "f" | "m"; endereco: Address };
@@ -22,11 +22,12 @@ export interface ContractInput {
   garantia_linear_anos: number;
   garantia_eficiencia: number;
   garantia_inversor_anos: number;
+  garantia_estrutura_anos: number;
   data_assinatura: string;
 }
 type ContractStatus = "rascunho" | "gerado" | "enviado_assinatura" | "assinado";
 interface Version { id: string; version: number; status: ContractStatus; warnings: string[]; pdf_path: string | null; docx_path: string | null; created_at: string }
-interface Preview { campos: Record<string, string> | null; avisos: string[]; erro?: string }
+interface Preview { campos: Record<string, string | boolean> | null; avisos: string[]; erro?: string }
 
 const STATUS: Record<ContractStatus, { label: string; cls: string }> = {
   rascunho: { label: "Rascunho", cls: "bg-zinc-800 text-zinc-300 ring-white/10" },
@@ -62,6 +63,7 @@ async function download(id: string, formato: "docx" | "pdf") {
 export function GenerateContractModal({ proposalId, open, onClose }: { proposalId: string; open: boolean; onClose: () => void }) {
   const [dados, setDados] = useState<ContractInput | null>(null);
   const [versoes, setVersoes] = useState<Version[]>([]);
+  const [fornecedores, setFornecedores] = useState<string[]>([]);
   const [loadError, setLoadError] = useState("");
   const [preview, setPreview] = useState<Preview | null>(null);
   const [generating, setGenerating] = useState(false);
@@ -72,8 +74,8 @@ export function GenerateContractModal({ proposalId, open, onClose }: { proposalI
     if (!open) return;
     setLoadError("");
     setSignLink("");
-    api<{ dados: ContractInput; versoes: Version[] }>(`/${proposalId}/preview-dados`)
-      .then((r) => { setDados(r.dados); setVersoes(r.versoes); })
+    api<{ dados: ContractInput; versoes: Version[]; fornecedores?: string[] }>(`/${proposalId}/preview-dados`)
+      .then((r) => { setDados(r.dados); setVersoes(r.versoes); setFornecedores(r.fornecedores ?? []); })
       .catch((e) => setLoadError(e.message));
   }, [open, proposalId]);
 
@@ -187,6 +189,10 @@ export function GenerateContractModal({ proposalId, open, onClose }: { proposalI
             <Field label="Marca do inversor" htmlFor="gc-marca-do-inversor"><Input id="gc-marca-do-inversor" value={dados.sistema.inversor_marca} onChange={(e) => setSistema({ inversor_marca: e.target.value })} /></Field>
             <Field label="Potência do inversor" htmlFor="gc-potencia-do-inversor"><NumberInput id="gc-potencia-do-inversor" digits={1} suffix="kW" value={dados.sistema.inversor_potencia_kw} onChange={(v) => setSistema({ inversor_potencia_kw: v })} /></Field>
             <Field label="Estrutura" htmlFor="gc-estrutura" hint="Ex.: telhado, solo, laje"><Input id="gc-estrutura" value={dados.tipo_estrutura} onChange={(e) => set("tipo_estrutura", e.target.value)} /></Field>
+            <Field label="Fornecedor do kit" htmlFor="gc-fornecedor" hint="Escolha da lista ou digite um fornecedor novo">
+              <Input id="gc-fornecedor" list="gc-fornecedores" value={dados.fornecedora} onChange={(e) => set("fornecedora", e.target.value.toUpperCase())} placeholder="Ex.: FOTUS" data-testid="fornecedor" />
+              <datalist id="gc-fornecedores">{fornecedores.map((f) => <option key={f} value={f} />)}</datalist>
+            </Field>
           </Section>
 
           <Section title="Pagamento" aside={
@@ -210,6 +216,16 @@ export function GenerateContractModal({ proposalId, open, onClose }: { proposalI
                         <NumberInput className="w-28" digits={0} suffix="x" value={p.parcelas ?? 1} onChange={(v) => setPagamento(i, { parcelas: Math.max(1, Math.round(v)) })} />
                       )}
                       {p.tipo === "cartao" && (p.parcelas ?? 1) > 1 && <Switch checked={p.juros !== false} onChange={(v) => setPagamento(i, { juros: v })} label="com juros" />}
+                      {p.tipo === "cartao" && (p.parcelas ?? 1) > 1 && p.juros !== false && (
+                        <div className="flex w-full flex-wrap items-center gap-2">
+                          <MoneyInput aria-label="Valor da parcela" className="min-w-[150px] flex-1" value={p.valor_parcela} onChange={(v) => setPagamento(i, { valor_parcela: v })} placeholder="Valor da parcela" data-testid="valor-parcela" />
+                          {p.valor_parcela ? (
+                            <span className="tnum text-xs text-zinc-400">
+                              Total no cartão {brl(Math.round(p.valor_parcela * (p.parcelas ?? 1) * 100) / 100)} · juros {brl(Math.round((p.valor_parcela * (p.parcelas ?? 1) - (p.valor || 0)) * 100) / 100)}
+                            </span>
+                          ) : <span className="text-xs text-amber-300">Informe o valor da parcela da maquininha</span>}
+                        </div>
+                      )}
                       {p.tipo === "financiamento" && <Input className="min-w-[160px] flex-1" placeholder="Banco" value={p.banco || ""} onChange={(e) => setPagamento(i, { banco: e.target.value })} />}
                     </div>
                   )}
@@ -227,24 +243,31 @@ export function GenerateContractModal({ proposalId, open, onClose }: { proposalI
 
           <details className="group rounded-2xl ring-1 ring-white/5">
             <summary className="flex cursor-pointer list-none items-center justify-between px-4 py-3 text-sm font-semibold text-zinc-300">
-              Avançado: fornecedora, garantias e data <ChevronDown className="h-4 w-4 transition group-open:rotate-180" />
+              Avançado: garantias e data <ChevronDown className="h-4 w-4 transition group-open:rotate-180" />
             </summary>
             <div className="grid gap-4 px-4 pb-4 sm:grid-cols-2">
-              <Field label="Fornecedora do kit" htmlFor="gc-fornecedora-do-kit"><Input id="gc-fornecedora-do-kit" value={dados.fornecedora} onChange={(e) => set("fornecedora", e.target.value)} /></Field>
               <Field label="Data de assinatura" htmlFor="gc-data-de-assinatura"><Input id="gc-data-de-assinatura" type="date" value={dados.data_assinatura} onChange={(e) => set("data_assinatura", e.target.value)} /></Field>
               <Field label="Garantia do módulo" htmlFor="gc-garantia-do-modulo"><NumberInput id="gc-garantia-do-modulo" digits={0} suffix="anos" value={dados.garantia_modulo_anos} onChange={(v) => set("garantia_modulo_anos", v)} /></Field>
               <Field label="Garantia linear" htmlFor="gc-garantia-linear"><NumberInput id="gc-garantia-linear" digits={0} suffix="anos" value={dados.garantia_linear_anos} onChange={(v) => set("garantia_linear_anos", v)} /></Field>
               <Field label="Eficiência ao fim da linear" htmlFor="gc-eficiencia-ao-fim-da-linear"><NumberInput id="gc-eficiencia-ao-fim-da-linear" digits={0} suffix="%" value={dados.garantia_eficiencia} onChange={(v) => set("garantia_eficiencia", v)} /></Field>
               <Field label="Garantia do inversor" htmlFor="gc-garantia-do-inversor"><NumberInput id="gc-garantia-do-inversor" digits={0} suffix="anos" value={dados.garantia_inversor_anos} onChange={(v) => set("garantia_inversor_anos", v)} /></Field>
+              <Field label="Garantia da estrutura" htmlFor="gc-garantia-da-estrutura"><NumberInput id="gc-garantia-da-estrutura" digits={0} suffix="anos" value={dados.garantia_estrutura_anos} onChange={(v) => set("garantia_estrutura_anos", v)} /></Field>
             </div>
           </details>
 
           <div className="rounded-2xl bg-black/30 p-4 ring-1 ring-white/5">
-            <p className="mb-2 text-xs font-semibold tracking-wider text-zinc-500 uppercase">Prévia da cláusula 3.1</p>
+            <p className="mb-2 text-xs font-semibold tracking-wider text-zinc-500 uppercase">Prévia da forma de pagamento</p>
             {preview?.erro ? (
               <p className="text-sm whitespace-pre-line text-rose-300" data-testid="previa-erro">{preview.erro}</p>
             ) : preview?.campos ? (
-              <p className="text-sm leading-relaxed text-zinc-200" data-testid="previa-31">3.1. O CONTRATANTE pagará {preview.campos.condicao_pagamento}</p>
+              <>
+                <p className="text-sm leading-relaxed text-zinc-200" data-testid="previa-31">3.1. O CONTRATANTE pagará {preview.campos.condicao_pagamento}</p>
+                {preview.campos.tem_juros && (
+                  <p className="mt-2 text-sm leading-relaxed text-zinc-200" data-testid="previa-32">
+                    3.2. A diferença de {preview.campos.juros_valor} entre o valor total do sistema e o total parcelado corresponde aos juros e encargos do parcelamento no cartão de crédito, de responsabilidade do CONTRATANTE.
+                  </p>
+                )}
+              </>
             ) : (
               <Skeleton className="h-10" />
             )}

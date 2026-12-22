@@ -12,15 +12,20 @@ const MESES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julh
   'setembro', 'outubro', 'novembro', 'dezembro'];
 
 // Padrões que hoje são iguais em todo contrato (podem ser sobrescritos por cliente).
+// Garantias seguem as da proposta comercial (12 / 25 / 80% / 10 / estrutura 12).
 const PADROES = {
-  fornecedora: 'SOU ENERGY',
+  fornecedora: '',
   tipo_estrutura: 'telhado',
-  garantia_modulo_anos: 15,
+  garantia_modulo_anos: 12,
   garantia_linear_anos: 25,
-  garantia_eficiencia: 84,
+  garantia_eficiencia: 80,
   garantia_inversor_anos: 10,
+  garantia_estrutura_anos: 12,
   cidade_assinatura: 'Maceió/AL',
 };
+
+// Distribuidores já usados (os mesmos da cotação semanal de kits). Fornecedor novo é digitado no modal.
+const FORNECEDORES = ['FOTUS', 'SOU ENERGY', 'SOLFÁCIL', 'FORTLEV', 'BELENUS'];
 
 // Erro de dado de entrada (CPF inválido, soma divergente, campo faltando): a rota devolve 422.
 class ErroValidacao extends Error {
@@ -28,6 +33,7 @@ class ErroValidacao extends Error {
 }
 
 // ---------- utilidades ----------
+const centavos = (v) => Math.round(Number(v) * 100) / 100;
 const brl = (v) => 'R$ ' + Number(v).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const soDigitos = (s) => String(s || '').replace(/\D/g, '');
 
@@ -82,6 +88,10 @@ function trechoPagamento(p) {
   switch (p.tipo) {
     case 'cartao': {
       const n = Number(p.parcelas || 1);
+      if (n > 1 && p.juros !== false && p.valor_parcela) {
+        const total = centavos(p.valor_parcela * n);
+        return `${base} por meio de cartão de crédito, em ${n} (${ext.inteiro(n, 'f')}) parcelas mensais, totalizando ${brl(total)} (${ext.reais(total)}), ${quando}`;
+      }
       const juros = p.juros === false ? 'sem juros' : 'com juros';
       return n > 1 ? `${base} no cartão de crédito em ${n} parcelas ${juros}` : `${base} no cartão de crédito à vista`;
     }
@@ -134,10 +144,12 @@ function montarCampos(input) {
     for (const k of ['logradouro', 'numero', 'bairro', 'cidade', 'uf']) exige(String(e[k] || '').trim(), `cliente.endereco.${k} é obrigatório`);
     exige(soDigitos(e.cep).length === 8, 'cliente.endereco.cep deve ter 8 dígitos');
   }
+  exige(Number.isInteger(Number(d.garantia_estrutura_anos)) && Number(d.garantia_estrutura_anos) > 0, 'garantia_estrutura_anos deve ser inteiro maior que zero');
   (Array.isArray(d.pagamentos) ? d.pagamentos : []).forEach((p, i) => {
     if (p?.tipo === 'texto') return exige(String(p.texto || '').trim(), `pagamentos[${i}]: texto é obrigatório`);
     exige(Number(p?.valor) > 0, `pagamentos[${i}]: valor deve ser maior que zero`);
     if (p?.parcelas !== undefined) exige(Number.isInteger(Number(p.parcelas)) && Number(p.parcelas) >= 1, `pagamentos[${i}]: parcelas deve ser inteiro ≥ 1`);
+    if (p?.valor_parcela) exige(centavos(p.valor_parcela * (p.parcelas || 1)) >= Number(p.valor), `pagamentos[${i}]: parcelas × valor da parcela ficam abaixo do valor pago no cartão`);
   });
   if (erros.length) throw new ErroValidacao('Dados incompletos:\n- ' + erros.join('\n- '));
 
@@ -158,6 +170,11 @@ function montarCampos(input) {
     avisos.push(`potência informada ${s.potencia_kwp} kWp ≠ calculada ${kwpCalc.toFixed(2)} kWp`);
   }
   const kwp = s.potencia_kwp || kwpCalc;
+
+  // Juros do cartão (cláusula 3.2): total parcelado − valor do sistema pago no cartão.
+  const cartoesComJuros = d.pagamentos.filter((p) => p.tipo === 'cartao' && Number(p.parcelas) > 1 && p.juros !== false);
+  if (cartoesComJuros.some((p) => !p.valor_parcela)) avisos.push('cartão com juros sem valor da parcela: o contrato não mostra o total parcelado');
+  const juros = centavos(cartoesComJuros.filter((p) => p.valor_parcela).reduce((a, p) => a + centavos(p.valor_parcela * p.parcelas) - Number(p.valor), 0));
 
   if (!doc.pj && !['f', 'm'].includes(d.cliente.genero)) avisos.push('gênero do cliente não informado: usando "inscrito/domiciliado"');
   const generoF = d.cliente.genero === 'f';
@@ -193,6 +210,12 @@ function montarCampos(input) {
     garantia_eficiencia_extenso: ext.inteiro(d.garantia_eficiencia),
     garantia_inversor_anos: d.garantia_inversor_anos,
     garantia_inversor_anos_extenso: ext.inteiro(d.garantia_inversor_anos),
+    garantia_estrutura_anos: d.garantia_estrutura_anos,
+    garantia_estrutura_anos_extenso: ext.inteiro(d.garantia_estrutura_anos),
+
+    tem_juros: juros > 0,
+    juros_valor: brl(juros),
+    juros_valor_extenso: ext.reais(juros),
 
     local_data: `${d.cidade_assinatura}, ${dataExtenso(d.data_assinatura)}.`,
   };
@@ -214,4 +237,4 @@ function gerarContrato(input, templatePath = TEMPLATE) {
   return { buffer, nomeArquivo, avisos, campos };
 }
 
-module.exports = { gerarContrato, montarCampos, condicaoPagamento, documento, cpfValido, cnpjValido, ErroValidacao, PADROES };
+module.exports = { gerarContrato, montarCampos, condicaoPagamento, documento, cpfValido, cnpjValido, ErroValidacao, PADROES, FORNECEDORES };
