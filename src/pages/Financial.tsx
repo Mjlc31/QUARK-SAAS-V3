@@ -539,8 +539,8 @@ const Financial: React.FC = () => {
                 ]);
                 const { error: uploadError } = await uploadPromise;
                 if (!uploadError) {
-                    const { data: { publicUrl } } = supabase.storage.from('attachments').getPublicUrl(filePath);
-                    attachmentUrl = publicUrl;
+                    // Salva apenas o caminho no bucket privado; a URL assinada é gerada sob demanda ao abrir.
+                    attachmentUrl = filePath;
                 }
             } catch {
                 // Fallback offline: converte para Base64 persistente em vez de Blob URL efêmera
@@ -1036,15 +1036,37 @@ const Financial: React.FC = () => {
                                                         {CATEGORY_LABELS[t.category]} · {new Date(t.date + 'T00:00:00').toLocaleDateString('pt-BR')}
                                                         {t.note ? ` · ${t.note.split(' | Comprovante: ')[0]}` : ''}
                                                         {t.attachment_url && (
-                                                            <a
-                                                                href={t.attachment_url}
-                                                                target="_blank"
-                                                                rel="noreferrer"
+                                                            <button
+                                                                type="button"
                                                                 className="inline-flex items-center gap-1 text-[11px] text-lime-400 hover:text-lime-300 transition-colors ml-2 font-medium"
-                                                                onClick={e => e.stopPropagation()}
+                                                                onClick={async (e) => {
+                                                                    e.stopPropagation();
+                                                                    const raw = t.attachment_url!;
+                                                                    if (raw.startsWith('data:') || raw.startsWith('blob:')) {
+                                                                        window.open(raw, '_blank', 'noopener,noreferrer');
+                                                                        return;
+                                                                    }
+                                                                    const marker = '/storage/v1/object/';
+                                                                    let storagePath = raw;
+                                                                    if (raw.includes(marker)) {
+                                                                        const after = raw.split(marker)[1] || '';
+                                                                        const parts = after.replace(/^(public|sign|authenticated)\//, '').split('/');
+                                                                        if (parts[0] === 'attachments') {
+                                                                            storagePath = parts.slice(1).join('/').split('?')[0];
+                                                                        }
+                                                                    }
+                                                                    if (!storagePath.startsWith('http')) {
+                                                                        const { data, error } = await supabase.storage.from('attachments').createSignedUrl(storagePath, 300);
+                                                                        if (!error && data?.signedUrl) {
+                                                                            window.open(data.signedUrl, '_blank', 'noopener,noreferrer');
+                                                                            return;
+                                                                        }
+                                                                    }
+                                                                    window.open(raw, '_blank', 'noopener,noreferrer');
+                                                                }}
                                                             >
                                                                 📎 Comprovante
-                                                            </a>
+                                                            </button>
                                                         )}
                                                     </p>
                                                 </div>

@@ -592,10 +592,36 @@ export const storageService = {
   },
 
   // --- STORAGE (Arquivos) ---
-  uploadFile: async (bucket: string, path: string, fileBlob: Blob): Promise<string | null> => {
+  getSignedUrl: async (bucket: string, path: string, expiresIn = 300): Promise<string | null> => {
     try {
-      const { error } = await supabase.storage.from(bucket).upload(path, fileBlob, { upsert: true });
+      const { data, error } = await supabase.storage.from(bucket).createSignedUrl(path, expiresIn);
       if (error) throw error;
+      return data?.signedUrl || null;
+    } catch (err) {
+      console.error('⚠️ Erro ao gerar URL assinada:', err);
+      return null;
+    }
+  },
+
+  uploadFile: async (bucket: string, path: string, fileBlob: Blob): Promise<string | null> => {
+    const PRIVATE_BUCKETS = new Set([
+      'proposals_pdf',
+      'client_portal_docs',
+      'crm_docs',
+      'engineering_docs',
+      'attachments',
+      'whatsapp_media',
+      'support_tickets',
+      'contratos',
+      'faturas',
+    ]);
+    try {
+      const { error } = await supabase.storage.from(bucket).upload(path, fileBlob, { upsert: false });
+      if (error) throw error;
+      if (PRIVATE_BUCKETS.has(bucket)) {
+        const { data } = await supabase.storage.from(bucket).createSignedUrl(path, 3600);
+        return data?.signedUrl || path;
+      }
       const { data: { publicUrl } } = supabase.storage.from(bucket).getPublicUrl(path);
       return publicUrl;
     } catch (err) {
