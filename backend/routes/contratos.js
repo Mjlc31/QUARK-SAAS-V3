@@ -3,7 +3,7 @@ import { createRequire } from 'module';
 import { supabaseAs } from '../services/supabase.js';
 
 const require = createRequire(import.meta.url);
-const { gerarContrato, montarCampos, ErroValidacao } = require('../contratos/lib/contrato.js');
+const { gerarContrato, montarCampos, ErroValidacao, FORNECEDORES } = require('../contratos/lib/contrato.js');
 const { mapearPropostaParaContrato, paraDocumentoAssinatura } = require('../contratos/lib/adapter.js');
 const { converterParaPdf: converterPadrao } = require('../contratos/lib/pdf.js');
 const { paragrafos } = require('../contratos/lib/texto.js');
@@ -62,7 +62,13 @@ export function createContratosRouter({ db = (req) => supabaseAs(tokenOf(req)), 
   router.get('/:propostaId/preview-dados', handle(async (req, res) => {
     const sb = db(req);
     const proposta = await carregarProposta(sb, req.params.propostaId);
-    const [oportunidade, versoes] = await Promise.all([carregarOportunidade(sb, proposta), listarVersoes(sb, proposta.id)]);
+    const [oportunidade, versoes, usados] = await Promise.all([
+      carregarOportunidade(sb, proposta),
+      listarVersoes(sb, proposta.id),
+      sb.from('generated_contracts').select('fornecedora:input_snapshot->>fornecedora'),
+    ]);
+    // Lista do campo "Fornecedor": padrões + os já digitados em contratos anteriores
+    const fornecedores = [...new Set([...FORNECEDORES, ...(usados.data || []).map((r) => String(r.fornecedora || '').trim().toUpperCase()).filter(Boolean)])];
     let anterior = null;
     if (versoes[0]) {
       const { data } = await sb.from('generated_contracts').select('input_snapshot').eq('id', versoes[0].id).single();
@@ -80,7 +86,7 @@ export function createContratosRouter({ db = (req) => supabaseAs(tokenOf(req)), 
     if (proposta.power_kwp && Math.abs(Number(proposta.power_kwp) - kwpCalc) > 0.01) {
       avisos.push(`potência da proposta ${proposta.power_kwp} kWp ≠ módulos × Wp (${kwpCalc.toFixed(2)} kWp)`);
     }
-    res.json({ success: true, dados, campos, avisos, pendencias, versoes, proposta: { id: proposta.id, number: proposta.number, final_price: proposta.final_price } });
+    res.json({ success: true, dados, campos, avisos, pendencias, versoes, fornecedores, proposta: { id: proposta.id, number: proposta.number, final_price: proposta.final_price } });
   }));
 
   // Prévia dos campos (cláusula 3.1, kWp, extenso) para os dados que estão no modal. 422 se inválidos.

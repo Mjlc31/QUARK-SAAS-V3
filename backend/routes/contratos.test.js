@@ -9,7 +9,7 @@ import { fakeDb } from '../contratos/test/fake-supabase.mjs';
 const require = createRequire(import.meta.url);
 const yulia = require('../contratos/exemplos/yulia.json');
 
-const PROPOSTA = { id: 'p1', status: 'aceita', final_price: 33867, client_name: 'Yulia Amaral Almeida', deleted_at: null, opportunity_id: null, lead_id: 'x', phone: '82999990000', inputs: { moduleQty: 23, modulePowerW: 710, inverterQty: 1, inverterBrand: 'SolPlanet', inverterPowerKw: 15 } };
+const PROPOSTA = { id: 'p1', status: 'aceita', final_price: 33867, client_name: 'Cliente Exemplo da Silva', deleted_at: null, opportunity_id: null, lead_id: 'x', phone: '82999990000', inputs: { moduleQty: 23, modulePowerW: 710, inverterQty: 1, inverterBrand: 'SolPlanet', inverterPowerKw: 15 } };
 
 async function withApp(seed, fn, { pdf = null } = {}) {
   const fake = fakeDb(seed);
@@ -30,7 +30,7 @@ test('preview-dados: pré-preenche e lista pendências (sem CPF na proposta)', (
   withApp({ proposals: [PROPOSTA] }, async (call) => {
     const r = await call('GET', '/p1/preview-dados');
     assert.equal(r.status, 200);
-    assert.equal(r.body.dados.cliente.nome, 'Yulia Amaral Almeida');
+    assert.equal(r.body.dados.cliente.nome, 'Cliente Exemplo da Silva');
     assert.equal(r.body.dados.sistema.qtd_modulos, 23);
     assert.equal(r.body.campos, null);
     assert.ok(r.body.pendencias.includes('cliente.documento é obrigatório'));
@@ -79,7 +79,7 @@ test('gerar cria versões novas, salva DOCX/PDF e download devolve URL assinada'
     const dl = await call('GET', `/${v2.body.contrato.id}/download?formato=pdf`);
     assert.equal(dl.status, 200);
     assert.match(dl.body.url, /contratos\/p1\/v2\/contrato\.pdf\?ttl=120/);
-    assert.equal(dl.body.nome, 'CONTRATO - YULIA AMARAL ALMEIDA (v2).pdf');
+    assert.equal(dl.body.nome, 'CONTRATO - CLIENTE EXEMPLO DA SILVA (v2).pdf');
     assert.equal((await call('GET', '/nao-existe/download')).status, 404);
   }, { pdf: Buffer.from('%PDF-fake') }));
 
@@ -105,7 +105,7 @@ test('enviar para assinatura cria documento + signatários e marca a versão', (
     assert.ok(doc.data.generatedBlocks.some((b) => b.text.startsWith('3.1. O CONTRATANTE pagará o valor de R$ 23.867,00')));
     assert.equal(doc.data.generatedBlocks.at(-1).t, 'place');
     assert.deepEqual(fake.tables.document_signers.map((s) => s.role), ['contratada', 'contratante']);
-    assert.equal(fake.tables.document_signers[1].cpf, '075.716.334-35');
+    assert.equal(fake.tables.document_signers[1].cpf, '111.444.777-35');
     assert.equal(fake.tables.generated_contracts[0].status, 'enviado_assinatura');
     assert.equal(fake.tables.generated_contracts[0].document_id, doc.id);
     assert.equal((await call('POST', `/${id}/enviar-assinatura`)).status, 409); // não envia duas vezes
