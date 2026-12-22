@@ -4,9 +4,9 @@ import { supabaseAs } from '../services/supabase.js';
 
 const require = createRequire(import.meta.url);
 const { gerarContrato, montarCampos, ErroValidacao, FORNECEDORES } = require('../contratos/lib/contrato.js');
-const { mapearPropostaParaContrato, paraDocumentoAssinatura } = require('../contratos/lib/adapter.js');
+const { mapearPropostaParaContrato, paraDocumentoAssinatura, blocosAssinatura } = require('../contratos/lib/adapter.js');
 const { converterParaPdf: converterPadrao } = require('../contratos/lib/pdf.js');
-const { paragrafos } = require('../contratos/lib/texto.js');
+const { estrutura } = require('../contratos/lib/texto.js');
 
 const BUCKET = 'contratos';
 const DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
@@ -148,6 +148,18 @@ export function createContratosRouter({ db = (req) => supabaseAs(tokenOf(req)), 
     res.json({ success: true, url: data.signedUrl, nome });
   }));
 
+  // Texto da versão no formato da tela de documento (o mesmo que vai para assinatura), para conferir antes de enviar.
+  router.get('/:id/blocos', handle(async (req, res) => {
+    const sb = db(req);
+    const { data: row, error } = await sb.from('generated_contracts').select('docx_path, fields').eq('id', req.params.id).maybeSingle();
+    if (error) throw error;
+    if (!row) throw new HttpError(404, 'Contrato não encontrado');
+    if (!row.docx_path) throw new HttpError(404, 'Arquivo ainda não foi gerado');
+    const file = await sb.storage.from(BUCKET).download(row.docx_path);
+    if (file.error) throw file.error;
+    res.json({ success: true, blocos: blocosAssinatura(estrutura(Buffer.from(await file.data.arrayBuffer())), row.fields.local_data) });
+  }));
+
   // Liga a versão ao módulo de assinatura existente (documents + document_signers).
   router.post('/:id/enviar-assinatura', handle(async (req, res) => {
     const sb = db(req);
@@ -159,7 +171,7 @@ export function createContratosRouter({ db = (req) => supabaseAs(tokenOf(req)), 
     const { data: proposta } = await sb.from('proposals').select('id, lead_id, phone, email').eq('id', row.proposal_id).maybeSingle();
     const file = await sb.storage.from(BUCKET).download(row.docx_path);
     if (file.error) throw file.error;
-    const texto = paragrafos(Buffer.from(await file.data.arrayBuffer()));
+    const texto = estrutura(Buffer.from(await file.data.arrayBuffer()));
     const data = paraDocumentoAssinatura({
       dados: row.input_snapshot, campos: row.fields, paragrafos: texto,
       telefone: proposta?.phone || '', email: proposta?.email || '', contratoId: row.id, versao: row.version,

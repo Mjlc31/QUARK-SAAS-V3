@@ -62,10 +62,21 @@ function mapearPropostaParaContrato(proposta, { oportunidade = null, anterior = 
 }
 
 /** Parágrafos do .docx → blocos da tela de assinatura. Corta no "local, data": as assinaturas a tela desenha. */
+/**
+ * Blocos da tela de assinatura a partir do texto do .docx. Aceita strings (paragrafos) ou itens de
+ * `estrutura` (com numeração da lista e trechos em negrito, para a tela ficar igual ao Word).
+ */
 function blocosAssinatura(paragrafos, localData) {
-  const fim = paragrafos.findIndex((p) => p === localData);
-  const corpo = fim >= 0 ? paragrafos.slice(0, fim) : paragrafos;
-  const blocos = corpo.map((t, i) => ({ t: i === 0 ? 'title' : t.length < 90 && t === t.toUpperCase() ? 'h' : 'p', text: t }));
+  const itens = paragrafos.map((p) => (typeof p === 'string' ? { texto: p, numero: '', trechos: null } : p));
+  const fim = itens.findIndex((p) => p.texto === localData);
+  const corpo = fim >= 0 ? itens.slice(0, fim) : itens;
+  const blocos = corpo.map((p, i) => {
+    const t = i === 0 ? 'title' : p.numero ? 'li' : p.texto.length < 90 && p.texto === p.texto.toUpperCase() ? 'h' : 'p';
+    const bloco = { t, text: p.numero ? `${p.numero} ${p.texto}` : p.texto };
+    if (p.numero) bloco.num = p.numero;
+    if (p.trechos?.some((x) => x.negrito)) bloco.runs = p.trechos.map((x) => (x.negrito ? { text: x.texto, b: true } : { text: x.texto }));
+    return bloco;
+  });
   return fim >= 0 ? [...blocos, { t: 'place', text: localData }] : blocos;
 }
 
