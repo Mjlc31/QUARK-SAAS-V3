@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { CheckCircle, Clock, Plus, User, AlertCircle, Trash2, X, Calendar as CalendarIcon, Flag, MessageCircle, Mail, Bell, BellOff, List as ListIcon, ChevronLeft, ChevronRight, FileSignature, Zap, Sparkles } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
-import { whatsappUrl } from '../lib/format';
+import { whatsappUrl, formatDateOnlyBR } from '../lib/format';
 import toast from 'react-hot-toast';
 import { AttentionAlerts } from '../components/AttentionAlerts';
 
@@ -39,7 +39,7 @@ const Tasks: React.FC = () => {
 
   const getNotificationMessage = (taskTitle: string, priority: string, deadline: string, assigneeName: string) => {
     const firstName = assigneeName.split(' ')[0];
-    const dateText = deadline ? new Date(deadline).toLocaleDateString('pt-BR') : 'Sem data definida';
+    const dateText = formatDateOnlyBR(deadline) ?? 'Sem data definida';
 
     let emoji = '🟢';
     let prefix = 'Informativo';
@@ -341,7 +341,7 @@ const Tasks: React.FC = () => {
                       </div>
                       <div className="flex items-center gap-3 text-xs text-slate-400 mt-2 md:mt-1 flex-wrap">
                         <span className="flex items-center gap-1 bg-white/5 px-2 py-1 rounded"><User size={12} /> {task.assignee.split(' ')[0]}</span>
-                        <span className="flex items-center gap-1 bg-white/5 px-2 py-1 rounded"><Clock size={12} /> {task.deadline ? new Date(task.deadline).toLocaleDateString('pt-BR') : 'Sem prazo'}</span>
+                        <span className="flex items-center gap-1 bg-white/5 px-2 py-1 rounded"><Clock size={12} /> {formatDateOnlyBR(task.deadline) ?? 'Sem prazo'}</span>
                         <span className={`flex items-center gap-1 px-2 py-1 rounded text-[10px] font-bold ${task.priority === 'High' ? 'bg-red-500/20 text-red-400' :
                             task.priority === 'Medium' ? 'bg-yellow-500/20 text-yellow-400' :
                               'bg-blue-500/20 text-blue-400'
