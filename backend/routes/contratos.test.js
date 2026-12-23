@@ -1,9 +1,8 @@
 // Rodar: node --test routes/contratos.test.js (Supabase falso em memória, sem rede)
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import express from 'express';
 import { createRequire } from 'module';
-import { createContratosRouter } from './contratos.js';
+import { createApp } from '../../api/contratos.js';
 import { fakeDb } from '../contratos/test/fake-supabase.mjs';
 
 const require = createRequire(import.meta.url);
@@ -13,11 +12,15 @@ const PROPOSTA = { id: 'p1', status: 'aceita', final_price: 33867, client_name: 
 
 async function withApp(seed, fn, { pdf = null } = {}) {
   const fake = fakeDb(seed);
-  const app = express();
-  app.use(express.json());
-  app.use((req, _res, next) => { req.auth = { user: { id: 'u-team' }, isTeam: true }; next(); });
-  app.use('/api/contratos', createContratosRouter({ db: () => fake.client, converterParaPdf: async () => (pdf ? { pdf } : { pdf: null, aviso: 'PDF não gerado' }) }));
-  const server = app.listen(0);
+  // Mesmo app da função serverless (api/contratos.js), com auth e Supabase falsos
+  const app = createApp({
+    auth: (req, _res, next) => { req.auth = { user: { id: 'u-team' }, isTeam: true }; next(); },
+    db: () => fake.client,
+    converterParaPdf: async () => (pdf ? { pdf } : { pdf: null, aviso: 'PDF não gerado' }),
+  });
+  // 127.0.0.1 explícito: em :: outro processo de teste pode ocupar a mesma porta em 127.0.0.1
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise((r) => server.once('listening', r));
   const base = `http://127.0.0.1:${server.address().port}/api/contratos`;
   const call = async (method, path, body) => {
     const r = await fetch(base + path, { method, headers: { 'content-type': 'application/json' }, body: body && JSON.stringify(body) });
@@ -36,10 +39,14 @@ test('preview-dados: pré-preenche e lista pendências (sem CPF na proposta)', (
     assert.ok(r.body.pendencias.includes('cliente.documento é obrigatório'));
   }));
 
-test('proposta não aceita → 409; inexistente → 404', () =>
+test('proposta não aprovada (cliente em qualquer fase) gera com aviso; inexistente → 404', () =>
   withApp({ proposals: [{ ...PROPOSTA, status: 'enviada' }] }, async (call) => {
-    assert.equal((await call('GET', '/p1/preview-dados')).status, 409);
-    assert.equal((await call('POST', '/p1/gerar', { dados: yulia })).status, 409);
+    const pre = await call('GET', '/p1/preview-dados');
+    assert.equal(pre.status, 200);
+    assert.ok(pre.body.avisos.some((a) => /não aprovada/.test(a)));
+    const g = await call('POST', '/p1/gerar', { dados: yulia });
+    assert.equal(g.status, 201);
+    assert.ok(g.body.avisos.some((a) => /não aprovada/.test(a)));
     assert.equal((await call('GET', '/zz/preview-dados')).status, 404);
   }));
 
@@ -110,3 +117,29 @@ test('enviar para assinatura cria documento + signatários e marca a versão', (
     assert.equal(fake.tables.generated_contracts[0].document_id, doc.id);
     assert.equal((await call('POST', `/${id}/enviar-assinatura`)).status, 409); // não envia duas vezes
   }));
+
+test('blocos: texto da versão com numeração das listas e negrito, igual ao Word', () =>
+  withApp({ proposals: [PROPOSTA] }, async (call) => {
+    const g = await call('POST', '/p1/gerar', { dados: yulia });
+    const r = await call('GET', `/${g.body.contrato.id}/blocos`);
+    assert.equal(r.status, 200);
+    const { blocos } = r.body;
+    assert.equal(blocos[0].t, 'title');
+    const memorial = blocos.find((b) => b.text === 'a. Memorial descritivo;');
+    assert.equal(memorial.t, 'li');
+    assert.equal(memorial.num, 'a.');
+    assert.ok(blocos.some((b) => b.text.startsWith('iii. Instalação e Comissionamento')));
+    const partes = blocos.find((b) => b.text.startsWith('CONTRATADA'));
+    assert.deepEqual(partes.runs[0], { text: 'CONTRATADA', b: true });
+    assert.equal(blocos.at(-1).t, 'place');
+    assert.equal((await call('GET', '/nao-existe/blocos')).status, 404);
+  }));
+
+test('função serverless: sem JWT → 401 antes de tocar no banco', async () => {
+  const server = createApp().listen(0, '127.0.0.1');
+  await new Promise((r) => server.once('listening', r));
+  try {
+    const r = await fetch(`http://127.0.0.1:${server.address().port}/api/contratos/p1/preview-dados`);
+    assert.equal(r.status, 401);
+  } finally { server.close(); }
+});

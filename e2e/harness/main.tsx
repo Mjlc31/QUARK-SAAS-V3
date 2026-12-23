@@ -11,7 +11,9 @@ const backend: string = import.meta.env.VITE_BACKEND_URL || "http://localhost:30
 const nativeFetch = window.fetch.bind(window);
 window.fetch = (input, init) => {
   const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-  return nativeFetch(api && url.startsWith(backend) ? api + url.slice(backend.length) : input, init);
+  // O modal chama /api/contratos na mesma origem; URLs antigas com VITE_BACKEND_URL também são aceitas
+  const path = url.startsWith(backend) ? url.slice(backend.length) : url.startsWith("/api/") ? url : null;
+  return nativeFetch(api && path ? api + path : input, init);
 };
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
