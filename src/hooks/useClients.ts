@@ -434,30 +434,6 @@ export function useCreateClient() {
         }
       } catch (_) {}
 
-      // 2. Sincroniza com o Financeiro no localStorage
-      try {
-        const txDate = saved.install_date || new Date().toISOString().split('T')[0];
-        const txId = `tx_cli_${saved.id}`;
-        const txPayload = {
-          id: txId,
-          description: `Contrato Solar — ${saved.name}`,
-          type: 'receita',
-          category: saved.system_size_kw && saved.system_size_kw > 10 ? 'instalacao_comercial' : 'instalacao_residencial',
-          amount: contractAmount,
-          date: txDate,
-          note: `Contrato originado do Catálogo de Clientes (CPF: ${saved.cpf || 'N/A'}, Potência: ${saved.system_size_kw || 0} kWp)`
-        };
-        const finRaw = localStorage.getItem('quark_financial_transactions');
-        const finList: any[] = finRaw ? JSON.parse(finRaw) : [];
-        const fIdx = finList.findIndex(t => t.id === txId || (t.description === txPayload.description && t.date === txDate));
-        if (fIdx !== -1) {
-          finList[fIdx] = { ...finList[fIdx], ...txPayload };
-        } else {
-          finList.unshift(txPayload);
-        }
-        localStorage.setItem('quark_financial_transactions', JSON.stringify(finList));
-      } catch (_) {}
-
       // Atualiza o estado em memória imediatamente
       queryClient.setQueryData(['clients', { includeDeleted: false }], (old: ClientData[] | undefined) => {
         if (!old) return [saved];
@@ -545,20 +521,6 @@ export function useUpdateClient() {
                 updated_at: new Date().toISOString()
               }).eq('id', updated.opportunity_id)
             ).catch(() => {});
-          }
-        } catch (_) {}
-
-        try {
-          const finRaw = localStorage.getItem('quark_financial_transactions');
-          if (finRaw) {
-            const finList: any[] = JSON.parse(finRaw);
-            const txId = `tx_cli_${updated.id}`;
-            const fIdx = finList.findIndex(t => t.id === txId);
-            if (fIdx !== -1) {
-              finList[fIdx].amount = contractAmount;
-              if (updated.name) finList[fIdx].description = `Contrato Solar — ${updated.name}`;
-              localStorage.setItem('quark_financial_transactions', JSON.stringify(finList));
-            }
           }
         } catch (_) {}
       }

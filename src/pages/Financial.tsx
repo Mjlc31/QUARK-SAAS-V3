@@ -1,5 +1,8 @@
 import { useFinancialDreSummary } from '../hooks/useFinancial';
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { createPortal } from 'react-dom';
+import { useQueryClient } from '@tanstack/react-query';
+import toast from 'react-hot-toast';
 import { supabase } from '../lib/supabaseClient';
 import {
     TrendingUp, TrendingDown, Plus, Trash2, Download,
@@ -90,29 +93,32 @@ const CustomTooltip = ({ active, payload, label }: any) => {
 const withTimeout = <T,>(p: Promise<T>, ms = 8000): Promise<T> =>
     Promise.race([p, new Promise<never>((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
 
-const STORAGE_KEY = 'quark_financial_transactions';
+const TX_COLUMNS = 'id, description, type, category, amount, date, note, attachment_url';
 
-const getStoredTransactions = (): Transaction[] => {
-    try {
-        const raw = localStorage.getItem(STORAGE_KEY);
-        if (raw) {
-            const parsed = JSON.parse(raw);
-            if (Array.isArray(parsed)) {
-                return parsed.filter(t => !t.id?.startsWith('tx-'));
-            }
-        }
-    } catch {
-        // ignore
-    }
-    return [];
+const emptyForm = () => ({
+    description: '',
+    type: 'receita' as TransactionType,
+    category: 'instalacao_residencial' as Category,
+    amount: '',
+    date: new Date().toISOString().split('T')[0],
+    note: '',
+});
+
+// Erro sem código é falta de resposta (timeout ou rede): não dá para saber se o banco gravou.
+const dbErrorText = (error: { code?: string }, action: 'salvar' | 'excluir') => {
+    if (!error.code) return `O banco não respondeu, então não há confirmação. Tente ${action} de novo: nada será duplicado.`;
+    if (['42501', 'PGRST301', 'PGRST303'].includes(error.code)) return `Sua sessão expirou ou você não tem permissão para ${action}. Entre de novo no sistema.`;
+    return `O banco recusou a operação (código ${error.code}). Não foi possível ${action} o lançamento.`;
 };
 
 // ─── Main Component ────────────────────────────────────────────────────────────
 const Financial: React.FC = () => {
     const { user } = useApp();
-    const [transactions, setTransactions] = useState<Transaction[]>([]);
+    const queryClient = useQueryClient();
     const [allYearTx, setAllYearTx] = useState<Transaction[]>([]);
     const [loading, setLoading] = useState(true);
+    const [loadError, setLoadError] = useState(false);
+    const [deletingId, setDeletingId] = useState<string | null>(null);
     const [savingError, setSavingError] = useState<string | null>(null);
     const [activeTab, setActiveTab] = useState<'dashboard' | 'dre' | 'lancamentos' | 'prolabore'>('dashboard');
     const [viewMode, setViewMode] = useState<'monthly' | 'ytd'>('monthly');
@@ -129,14 +135,9 @@ const Financial: React.FC = () => {
     const [showForm, setShowForm] = useState(false);
     const [saving, setSaving] = useState(false);
     const [attachment, setAttachment] = useState<File | null>(null);
-    const [form, setForm] = useState({
-        description: '',
-        type: 'receita' as TransactionType,
-        category: 'instalacao_residencial' as Category,
-        amount: '',
-        date: new Date().toISOString().split('T')[0],
-        note: '',
-    });
+    const [form, setForm] = useState(emptyForm);
+    // O id acompanha o rascunho entre tentativas; unconfirmed = uma tentativa ficou sem resposta do banco.
+    const draft = useRef({ id: crypto.randomUUID() as string, unconfirmed: false });
 
     // DRE expand
     const [expanded, setExpanded] = useState({ receitas: true, cpv: true, despesas: true, impostos: true });
@@ -144,105 +145,46 @@ const Financial: React.FC = () => {
     // Tax Rate (Impostos editáveis)
     const [taxRate, setTaxRate] = useState<number>(0);
 
-    // ─── Fetch monthly data ───────────────────────────────────────────────────
+    // Os totais do DRE vêm de um RPC com cache próprio: precisam acompanhar a lista.
+    const refreshDre = () => queryClient.invalidateQueries({ queryKey: ['financial_dre_summary'] });
+
+    // ─── Fetch year (o mês exibido é um recorte dele) ─────────────────────────
     useEffect(() => {
         let isMounted = true;
-        const fetchMonthly = async () => {
-            const firstDay = `${filterYear}-${String(filterMonth).padStart(2, '0')}-01`;
-            const lastDay = new Date(Date.UTC(filterYear, filterMonth, 0)).toISOString().split('T')[0];
-            const local = getStoredTransactions().filter(t => t.date >= firstDay && t.date <= lastDay);
-            if (local.length > 0) {
-                setTransactions(local);
-            } else {
-                setLoading(true);
-            }
-            setSavingError(null);
+        const fetchYear = async () => {
+            setLoading(true);
             try {
-                const res = await withTimeout(
+                // shortcut: o Supabase devolve até 1000 linhas; paginar quando um ano passar disso
+                const { data, error } = await withTimeout(
                     Promise.resolve(
                         supabase
                             .from('financial_transactions')
-                            .select('id, description, type, category, amount, date, note, attachment_url')
+                            .select(TX_COLUMNS)
                             .is('deleted_at', null)
-                            .gte('date', firstDay).lte('date', lastDay)
+                            .gte('date', `${filterYear}-01-01`)
+                            .lte('date', `${filterYear}-12-31`)
                             .order('date', { ascending: false })
-                    ),
-                    2500
+                    )
                 );
+                if (error) throw error;
                 if (!isMounted) return;
-                if (!res.error && res.data) {
-                    const dbTx = res.data.map(mapRow);
-                    setTransactions(dbTx);
-                    try {
-                        const stored = getStoredTransactions().filter(t => t.date < firstDay || t.date > lastDay);
-                        localStorage.setItem(STORAGE_KEY, JSON.stringify([...stored, ...dbTx]));
-                    } catch (_) {}
-                } else if (local.length === 0) {
-                    setTransactions([]);
-                }
-            } catch {
+                setAllYearTx(data.map(mapRow));
+                setLoadError(false);
+                refreshDre();
+            } catch (err) {
                 if (!isMounted) return;
-                setTransactions(local);
+                console.warn('[Financial] Falha ao carregar lançamentos:', err);
+                setLoadError(true);
             } finally {
                 if (isMounted) setLoading(false);
             }
         };
-        fetchMonthly();
-
-        const handleFinUpdated = () => {
-            fetchMonthly();
-        };
-        window.addEventListener('quark_financial_updated', handleFinUpdated);
-
-        return () => { 
-            isMounted = false; 
-            window.removeEventListener('quark_financial_updated', handleFinUpdated);
-        };
-    }, [filterMonth, filterYear]);
-
-    // ─── Fetch full year for charts ──────────────────────────────────────────
-    useEffect(() => {
-        let isMounted = true;
-        const fetchYear = async () => {
-            const firstDay = `${filterYear}-01-01`;
-            const lastDay = `${filterYear}-12-31`;
-            try {
-                const res = await withTimeout(
-                    Promise.resolve(
-                        supabase
-                            .from('financial_transactions')
-                            .select('id, description, type, category, amount, date, note, attachment_url')
-                            .is('deleted_at', null)
-                            .gte('date', firstDay)
-                            .lte('date', lastDay)
-                            .order('date', { ascending: true })
-                    ),
-                    6000
-                );
-                if (!isMounted) return;
-                if (!res.error && res.data) {
-                    const dbTx = res.data.map(mapRow);
-                    setAllYearTx(dbTx);
-                } else {
-                    const localYear = getStoredTransactions().filter(t => t.date >= firstDay && t.date <= lastDay);
-                    setAllYearTx(localYear);
-                }
-            } catch {
-                if (!isMounted) return;
-                const localYear = getStoredTransactions().filter(t => t.date >= firstDay && t.date <= lastDay);
-                setAllYearTx(localYear);
-            }
-        };
         fetchYear();
+        window.addEventListener('quark_financial_updated', fetchYear);
 
-        const handleFinUpdated = () => {
-            fetchYear();
-        };
-        window.addEventListener('quark_financial_updated', handleFinUpdated);
-
-        return () => { 
-            isMounted = false; 
-            window.removeEventListener('quark_financial_updated', handleFinUpdated);
+        return () => {
+            isMounted = false;
+            window.removeEventListener('quark_financial_updated', fetchYear);
         };
     }, [filterYear]);
 
@@ -252,7 +194,10 @@ const Financial: React.FC = () => {
         attachment_url: r.attachment_url || (r.note?.includes('Comprovante: ') ? r.note.split('Comprovante: ')[1]?.trim() : undefined),
     });
 
-    const filtered = viewMode === 'monthly' ? transactions : allYearTx;
+    const filtered = useMemo(() => {
+        const month = `${filterYear}-${String(filterMonth).padStart(2, '0')}`;
+        return viewMode === 'monthly' ? allYearTx.filter(t => t.date.startsWith(month)) : allYearTx;
+    }, [allYearTx, viewMode, filterMonth, filterYear]);
 
     // ─── DRE Calculations ─────────────────────────────────────────────────────
     const { data: dreDataRpc } = useFinancialDreSummary({
@@ -521,6 +466,23 @@ const Financial: React.FC = () => {
     };
 
     // ─── Add ─────────────────────────────────────────────────────────────────
+    const resetForm = () => {
+        setForm(emptyForm());
+        setAttachment(null);
+        draft.current = { id: crypto.randomUUID(), unconfirmed: false };
+    };
+
+    const closeForm = () => {
+        if (saving) return;
+        setShowForm(false);
+        setSavingError(null);
+        if (draft.current.unconfirmed) {
+            // A tentativa sem resposta pode ter gravado: id novo para o próximo lançamento não sobrescrevê-la.
+            resetForm();
+            window.dispatchEvent(new CustomEvent('quark_financial_updated'));
+        }
+    };
+
     const handleAdd = async () => {
         if (!form.description || !form.amount) return;
         
@@ -531,99 +493,71 @@ const Financial: React.FC = () => {
 
         setSaving(true); setSavingError(null);
         
-        let attachmentUrl = '';
+        let attachmentUrl: string | null = null;
         if (attachment) {
-            try {
-                const ext = attachment.name.split('.').pop();
-                const filePath = `financial/${Date.now()}.${ext}`;
-                const uploadPromise = Promise.race([
-                    supabase.storage.from('attachments').upload(filePath, attachment),
-                    new Promise<never>((_, rej) => setTimeout(() => rej(new Error('timeout')), 1500))
-                ]);
-                const { error: uploadError } = await uploadPromise;
-                if (!uploadError) {
-                    // Salva apenas o caminho no bucket privado; a URL assinada é gerada sob demanda ao abrir.
-                    attachmentUrl = filePath;
-                }
-            } catch {
-                // Fallback offline: converte para Base64 persistente em vez de Blob URL efêmera
-                try {
-                    attachmentUrl = await new Promise<string>((resolve) => {
-                        const reader = new FileReader();
-                        reader.onloadend = () => resolve(reader.result as string);
-                        reader.readAsDataURL(attachment);
-                    });
-                } catch {
-                    attachmentUrl = `anexo_${attachment.name}`;
-                }
+            // Salva apenas o caminho no bucket privado; a URL assinada é gerada sob demanda ao abrir.
+            attachmentUrl = `financial/${Date.now()}.${attachment.name.split('.').pop()}`;
+            const { error } = await withTimeout(
+                supabase.storage.from('attachments').upload(attachmentUrl, attachment), 30000
+            ).catch(error => ({ error }));
+            if (error) {
+                console.warn('[Financial] Falha ao enviar comprovante:', error);
+                setSavingError('Não foi possível enviar o comprovante (PDF, JPG, PNG, WEBP ou HEIC de até 10 MB). O lançamento não foi salvo.');
+                setSaving(false);
+                return;
             }
         }
-        
-        const finalNote = attachmentUrl ? `${form.note || ''} | Comprovante: ${attachmentUrl}` : (form.note || null);
 
-        const newTx: Transaction = {
-            id: crypto.randomUUID(),
-            description: form.description,
-            type: form.type,
-            category: form.category,
-            amount: parseFloat(form.amount),
-            date: form.date,
-            note: finalNote || undefined,
-            attachment_url: attachmentUrl || undefined,
-        };
-
-        // Cache update
-        const stored = getStoredTransactions();
-        localStorage.setItem(STORAGE_KEY, JSON.stringify([newTx, ...stored]));
-
-        // Try syncing to Supabase if connected
-        try {
-            const payload = {
-                id: newTx.id,
-                description: form.description,
-                type: form.type,
-                category: form.category,
-                amount: parseFloat(form.amount),
-                date: form.date,
-                note: finalNote,
-                user_id: user?.id || null,
-                attachment_url: attachmentUrl || null,
-            };
-            await withTimeout(
-                Promise.resolve(supabase.from('financial_transactions').insert([payload])),
-                8000
-            );
-        } catch (err) {
-            console.warn('[Financial] Fallback offline:', err);
-        }
-
-        const d = new Date(newTx.date + 'T00:00:00');
-        if (d.getMonth() + 1 === filterMonth && d.getFullYear() === filterYear) {
-            setTransactions(prev => [newTx, ...prev]);
-        }
-        setAllYearTx(prev => [newTx, ...prev]);
-        setForm({ description: '', type: 'receita', category: 'instalacao_residencial', amount: '', date: new Date().toISOString().split('T')[0], note: '' });
-        setAttachment(null);
-        setShowForm(false);
+        // upsert com id fixo: se a tentativa anterior gravou sem responder, esta atualiza a mesma linha.
+        const { data, error } = await withTimeout(
+            Promise.resolve(
+                supabase.from('financial_transactions').upsert({
+                    id: draft.current.id,
+                    description: form.description,
+                    type: form.type,
+                    category: form.category,
+                    amount: parseFloat(form.amount),
+                    date: form.date,
+                    note: attachmentUrl ? `${form.note || ''} | Comprovante: ${attachmentUrl}` : (form.note || null),
+                    user_id: user?.id || null,
+                    attachment_url: attachmentUrl,
+                }).select(TX_COLUMNS).single()
+            )
+        ).catch(error => ({ data: null, error }));
         setSaving(false);
+        if (error || !data) {
+            console.warn('[Financial] Falha ao salvar lançamento:', error);
+            if (!error?.code) draft.current.unconfirmed = true;
+            setSavingError(dbErrorText(error ?? {}, 'salvar'));
+            return;
+        }
+
+        const saved = mapRow(data);
+        if (saved.date.startsWith(`${filterYear}-`)) {
+            setAllYearTx(prev => [saved, ...prev.filter(t => t.id !== saved.id)]);
+        }
+        refreshDre();
+        resetForm();
+        setShowForm(false);
     };
 
     // ─── Delete ───────────────────────────────────────────────────────────────
     const handleDelete = async (id: string) => {
-        setTransactions(prev => prev.filter(t => t.id !== id));
-        setAllYearTx(prev => prev.filter(t => t.id !== id));
-        const stored = getStoredTransactions().filter(t => t.id !== id);
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(stored));
-        try {
-            await withTimeout(
-                Promise.resolve(
-                    supabase.from('financial_transactions').update({ deleted_at: new Date().toISOString() }).eq('id', id)
-                ),
-                1000
-            );
-        } catch {
-            // offline deletion updated
+        setDeletingId(id);
+        // .single() acusa erro quando a permissão impede a exclusão; sem ele, zero linhas pareceria sucesso.
+        const { error } = await withTimeout(
+            Promise.resolve(
+                supabase.from('financial_transactions').update({ deleted_at: new Date().toISOString() }).eq('id', id).select('id').single()
+            )
+        ).catch(error => ({ error }));
+        setDeletingId(null);
+        if (error) {
+            console.warn('[Financial] Falha ao excluir lançamento:', error);
+            toast.error(dbErrorText(error, 'excluir'));
+            return;
         }
+        setAllYearTx(prev => prev.filter(t => t.id !== id));
+        refreshDre();
     };
 
     // ─── Export CSV ───────────────────────────────────────────────────────────
@@ -706,10 +640,10 @@ const Financial: React.FC = () => {
                             {[2024, 2025, 2026, 2027].map(y => <option key={y} value={y} className="bg-zinc-900">{y}</option>)}
                         </select>
                     </div>
-                    <button onClick={handleExport} className="flex items-center gap-2 px-4 py-2 bg-zinc-900 border border-white/10 text-slate-300 rounded-xl text-sm hover:border-white/20 transition-colors min-w-[44px] min-h-[44px]">
+                    <button onClick={handleExport} disabled={loading || loadError} className="disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-2 px-4 py-2 bg-zinc-900 border border-white/10 text-slate-300 rounded-xl text-sm hover:border-white/20 transition-colors min-w-[44px] min-h-[44px]">
                         <Download size={14} /> Exportar CSV
                     </button>
-                    <button onClick={generatePDFReport} className="flex items-center gap-2 px-4 py-2 bg-zinc-900 border border-white/10 text-slate-300 rounded-xl text-sm hover:border-white/20 transition-colors min-w-[44px] min-h-[44px]">
+                    <button onClick={generatePDFReport} disabled={loading || loadError} className="disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-2 px-4 py-2 bg-zinc-900 border border-white/10 text-slate-300 rounded-xl text-sm hover:border-white/20 transition-colors min-w-[44px] min-h-[44px]">
                         <FileText size={14} /> Relatório PDF
                     </button>
                     <button onClick={() => setShowForm(true)} className="flex items-center gap-2 px-4 py-2 bg-lime-500 hover:bg-lime-400 text-black rounded-xl text-sm font-bold transition-colors">
@@ -718,21 +652,26 @@ const Financial: React.FC = () => {
                 </div>
             </div>
 
-            {savingError && (
-                <div className="mb-6 flex items-center gap-3 p-4 bg-red-500/10 border border-red-500/20 rounded-xl text-sm text-red-400">
-                    <AlertTriangle size={16} /> {savingError}
-                    <button onClick={() => setSavingError(null)} className="ml-auto"><X size={14} /></button>
-                </div>
-            )}
-
             {loading ? (
                 <div className="flex items-center justify-center h-64">
                     <Loader2 size={32} className="animate-spin text-lime-500" />
                 </div>
+            ) : loadError ? (
+                <div role="alert" className="flex flex-col items-center gap-4 p-10 text-center bg-red-500/10 border border-red-500/20 rounded-2xl">
+                    <AlertTriangle size={28} className="text-red-400" />
+                    <div>
+                        <p className="text-sm font-semibold text-white">Não foi possível carregar os lançamentos de {filterYear}.</p>
+                        <p className="text-xs text-slate-400 mt-1">Os valores ficam ocultos até o banco responder.</p>
+                    </div>
+                    <button onClick={() => window.dispatchEvent(new CustomEvent('quark_financial_updated'))}
+                        className="px-4 py-2 min-h-[44px] bg-lime-500 hover:bg-lime-400 text-black rounded-xl text-sm font-bold transition-colors">
+                        Tentar de novo
+                    </button>
+                </div>
             ) : (
                 <>
                     {/* ─── Contextual Banner for Empty Period ──────────────────────── */}
-                    {viewMode === 'monthly' && transactions.length === 0 && !loading && (
+                    {viewMode === 'monthly' && filtered.length === 0 && (
                         <div className="mb-6 p-4 bg-zinc-900/80 border border-white/10 rounded-2xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-lg">
                             <div className="flex items-center gap-3">
                                 <div className="p-2.5 rounded-xl bg-amber-500/10 text-amber-400 border border-amber-500/20">
@@ -1079,8 +1018,8 @@ const Financial: React.FC = () => {
                                                 <span className={`text-sm font-bold font-mono flex-shrink-0 sm:w-32 text-right ml-auto sm:ml-0 ${t.type === 'receita' ? 'text-lime-400' : 'text-red-400'}`}>
                                                     {t.type === 'receita' ? '+' : '-'} {fmt(t.amount)}
                                                 </span>
-                                                <button onClick={() => handleDelete(t.id)} aria-label="Excluir lançamento" className="p-2 text-slate-500 sm:text-slate-700 hover:text-red-400 transition-colors flex-shrink-0 sm:opacity-0 sm:group-hover:opacity-100">
-                                                    <Trash2 size={14} />
+                                                <button onClick={() => handleDelete(t.id)} disabled={deletingId !== null} aria-label="Excluir lançamento" className="p-2 text-slate-500 sm:text-slate-700 hover:text-red-400 transition-colors flex-shrink-0 sm:opacity-0 sm:group-hover:opacity-100">
+                                                    {deletingId === t.id ? <Loader2 size={14} className="animate-spin" /> : <Trash2 size={14} />}
                                                 </button>
                                             </div>
                                         ))
@@ -1098,13 +1037,14 @@ const Financial: React.FC = () => {
             )}
 
             {/* ─── Add Form Drawer (Slide-over) ─────────────────────────────────── */}
-            {showForm && (
-                <div className="fixed inset-0 bg-black/75 backdrop-blur-sm z-50 flex justify-end" onClick={e => { if (e.target === e.currentTarget) setShowForm(false); }}>
+            {/* Portal: dentro do <main> (z-10) a barra inferior do celular cobre o botão de salvar */}
+            {showForm && createPortal(
+                <div className="fixed inset-0 bg-black/75 backdrop-blur-sm z-50 flex justify-end" onClick={e => { if (e.target === e.currentTarget) closeForm(); }}>
                     <div className="bg-[#0b0f15] border-l border-white/10 w-full max-w-md h-full shadow-2xl flex flex-col animate-slide-in-right relative">
                         {/* Glow effect */}
                         <div className="absolute top-0 right-0 w-full h-full bg-lime-500/5 blur-[120px] pointer-events-none" />
                         
-                        <div className="flex items-center justify-between p-6 border-b border-white/5 relative z-10">
+                        <div className="flex items-center justify-between p-6 pt-[max(1.5rem,env(safe-area-inset-top))] border-b border-white/5 relative z-10">
                             <div className="flex items-center gap-3">
                                 <div className="w-8 h-8 bg-lime-500/10 rounded-lg flex items-center justify-center">
                                     <Plus size={16} className="text-lime-400" />
@@ -1114,7 +1054,7 @@ const Financial: React.FC = () => {
                                     <p className="text-xs text-slate-500">Registre sua movimentação em segundos.</p>
                                 </div>
                             </div>
-                            <button onClick={() => setShowForm(false)} className="w-8 h-8 flex items-center justify-center rounded-full bg-white/5 hover:bg-white/10 text-slate-400 hover:text-white transition-colors"><X size={16} /></button>
+                            <button onClick={closeForm} disabled={saving} aria-label="Fechar" className="w-8 h-8 flex items-center justify-center rounded-full bg-white/5 hover:bg-white/10 text-slate-400 hover:text-white transition-colors"><X size={16} /></button>
                         </div>
                         
                         <div className="flex-1 overflow-y-auto p-6 space-y-5 relative z-10">
@@ -1181,8 +1121,14 @@ const Financial: React.FC = () => {
                             </div>
                         </div>
 
-                        <div className="p-6 border-t border-white/5 bg-black/40 relative z-10 flex gap-3">
-                            <button onClick={() => setShowForm(false)} className="flex-1 py-3.5 bg-white/5 hover:bg-white/10 text-white rounded-xl text-sm font-bold transition-colors">
+                        {savingError && (
+                            <div role="alert" className="mx-6 mb-4 flex items-start gap-3 p-4 bg-red-500/10 border border-red-500/20 rounded-xl text-sm text-red-400 relative z-10">
+                                <AlertTriangle size={16} className="mt-0.5 flex-shrink-0" /> {savingError}
+                            </div>
+                        )}
+
+                        <div className="p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] border-t border-white/5 bg-black/40 relative z-10 flex gap-3">
+                            <button onClick={closeForm} disabled={saving} className="disabled:opacity-40 flex-1 py-3.5 bg-white/5 hover:bg-white/10 text-white rounded-xl text-sm font-bold transition-colors">
                                 Cancelar
                             </button>
                             <button onClick={handleAdd} disabled={!form.description || !form.amount || saving}
@@ -1191,7 +1137,8 @@ const Financial: React.FC = () => {
                             </button>
                         </div>
                     </div>
-                </div>
+                </div>,
+                document.body
             )}
         </div>
     );
