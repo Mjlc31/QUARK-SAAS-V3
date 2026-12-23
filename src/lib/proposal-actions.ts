@@ -369,54 +369,5 @@ export function syncSavedProposalCaches(
       setLiveCache("quark_proposals_list", updatedList);
     }
   } catch (_) {}
-
-  try {
-    const crmKey = "quark_crm_kanban_v4";
-    const rawCrm = localStorage.getItem(crmKey);
-    if (rawCrm) {
-      const crmData = JSON.parse(rawCrm);
-      if (crmData && Array.isArray(crmData.proposals)) {
-        const oppProp = {
-          id: enrichedSaved.id,
-          number: enrichedSaved.number,
-          lead_id: enrichedSaved.lead_id || enrichedSaved.opportunity_id || activeLeadId,
-          opportunity_id: enrichedSaved.opportunity_id || activeLeadId,
-          client_name: effectiveClientName,
-          title: enrichedSaved.title,
-          status: enrichedSaved.status || "enviada",
-          final_price: Number(enrichedSaved.final_price) || 0,
-          power_kwp: Number(enrichedSaved.power_kwp) || 0,
-          public_token: enrichedSaved.public_token || "",
-          created_at: enrichedSaved.created_at || new Date().toISOString(),
-          updated_at: enrichedSaved.updated_at || new Date().toISOString(),
-        };
-        const pIdx = crmData.proposals.findIndex(
-          (p: any) => p.id === enrichedSaved.id || String(p.number) === String(enrichedSaved.number),
-        );
-        crmData.proposals =
-          pIdx >= 0
-            ? [oppProp, ...crmData.proposals.filter((_: any, i: number) => i !== pIdx)]
-            : [oppProp, ...crmData.proposals];
-
-        if (crmData.opps && Array.isArray(crmData.opps)) {
-          const oppIdx = crmData.opps.findIndex(
-            (o: any) =>
-              o.id === activeLeadId ||
-              o.id === enrichedSaved.lead_id ||
-              o.id === enrichedSaved.opportunity_id ||
-              (o.title && o.title.toLowerCase().trim() === effectiveClientName.toLowerCase().trim()),
-          );
-          if (oppIdx >= 0) {
-            crmData.opps[oppIdx] = {
-              ...crmData.opps[oppIdx],
-              amount: Number(enrichedSaved.final_price) || crmData.opps[oppIdx].amount,
-              system_power: Number(enrichedSaved.power_kwp) || crmData.opps[oppIdx].system_power,
-            };
-          }
-        }
-        localStorage.setItem(crmKey, JSON.stringify(crmData));
-      }
-    }
-  } catch (_) {}
 }
 
