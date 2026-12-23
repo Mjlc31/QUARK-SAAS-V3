@@ -114,15 +114,23 @@ async function loadCrm(): Promise<CrmData> {
           .order("updated_at", { ascending: false })
           .limit(100)
       ),
+      Promise.resolve(
+        supabase
+          .from("proposal_views")
+          .select("id, proposal_id, viewed_at")
+          .order("viewed_at", { ascending: false })
+          .limit(300)
+      ),
     ]);
 
-    let [oppRes, propRes] = await Promise.race([queryPromise, timeoutPromise]);
+    let [oppRes, propRes, viewRes] = await Promise.race([queryPromise, timeoutPromise]);
 
     let opps = ((oppRes?.data as Opportunity[]) || []).filter((o) => o && !o.deleted_at);
     let proposals = ((propRes?.data ?? []) as any[]) as OppProposal[];
+    let views = ((viewRes?.data ?? []) as any[]) as ProposalView[];
 
     if (opps.length > 0) {
-      const result: CrmData = { opps, proposals, views: [] };
+      const result: CrmData = { opps, proposals, views };
       try {
         localStorage.setItem("quark_crm_kanban_v4", JSON.stringify(result));
       } catch (_) {}
@@ -132,10 +140,10 @@ async function loadCrm(): Promise<CrmData> {
     // Se o Supabase retornou 0 registros (ex: RLS anônimo), recorre aos fallbacks locais protegidos
     const fallback = getFallbackOpps();
     if (fallback.opps.length > 0) {
-      return { opps: fallback.opps, proposals: fallback.proposals.length > 0 ? fallback.proposals : proposals, views: [] };
+      return { opps: fallback.opps, proposals: fallback.proposals.length > 0 ? fallback.proposals : proposals, views };
     }
 
-    return { opps: [], proposals, views: [] };
+    return { opps: [], proposals, views };
   } catch (e) {
     console.warn("⚠️ CRM: Timeout ou erro ao consultar Supabase, usando cache:", e);
     const fallback = getFallbackOpps();
@@ -222,9 +230,12 @@ const CRM: React.FC = () => {
       )
     ).catch(() => {});
 
-    try {
-      await supabase.from("opportunities").update({ status: newStage }).in("id", ids);
-    } catch (_) {}
+    const { error: bulkUpdErr } = await supabase.from("opportunities").update({ status: newStage }).in("id", ids);
+    if (bulkUpdErr) {
+      console.warn("[CRM] Erro bulk move:", bulkUpdErr.message);
+      toast.error("Erro ao sincronizar movimentação no banco.");
+      return;
+    }
 
     toast.success(`✅ ${count} ${count === 1 ? "lead movido" : "leads movidos"} para "${stageName}"!`);
   };
@@ -246,14 +257,17 @@ const CRM: React.FC = () => {
       body: JSON.stringify({ ids }),
     }).catch(() => {});
 
-    try {
-      await supabase.from("opportunities").update({ deleted_at: new Date().toISOString() }).in("id", ids);
-    } catch (_) {}
+    const { error: bulkDelErr } = await supabase.from("opportunities").update({ deleted_at: new Date().toISOString() }).in("id", ids);
+    if (bulkDelErr) {
+      console.warn("[CRM] Erro bulk delete:", bulkDelErr.message);
+      toast.error("Erro ao excluir leads no banco.");
+      return;
+    }
 
     toast.success(`🗑️ ${count} ${count === 1 ? "lead excluído" : "leads excluídos"} com sucesso!`);
   };
 
-  const setOpps = (fn: (o: Opportunity[]) => Opportunity[]) => setData((d) => (d ? { ...d, opps: fn(d.opps) } : d));
+  const setOpps = (fn: (o: Opportunity[]) => Opportunity[]) => setData((d) => (d ? { ...d, opps: fn(Array.isArray(d.opps) ? d.opps : []) } : d));
 
   // Proposta mais recente + visualizações por cliente.
   const byLead = useMemo(() => {
@@ -862,7 +876,7 @@ const CRM: React.FC = () => {
 
       {/* ─── BARRA FLUTUANTE DE AÇÕES EM LOTE ─── */}
       {selectedLeadIds.size > 0 && (
-        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 flex flex-wrap items-center gap-3 rounded-2xl bg-zinc-950/95 px-5 py-3 shadow-2xl shadow-black ring-1 ring-lime-500/40 backdrop-blur-xl animate-fade-up border border-lime-500/20">
+        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 w-[calc(100vw-2rem)] sm:w-auto max-w-full flex flex-wrap items-center justify-center sm:justify-start gap-2.5 sm:gap-3 rounded-2xl bg-zinc-950/95 px-4 sm:px-5 py-3 shadow-2xl shadow-black ring-1 ring-lime-500/40 backdrop-blur-xl animate-fade-up border border-lime-500/20">
           <div className="flex items-center gap-2 pr-3 border-r border-zinc-800">
             <span className="flex h-6 w-6 items-center justify-center rounded-full bg-lime-500 text-xs font-bold text-zinc-950">
               {selectedLeadIds.size}
@@ -1008,7 +1022,7 @@ function OppCard({
   const lost = opp.status === "Perdido";
   const facts = [
     opp.avg_bill ? { icon: <Receipt className="h-3 w-3" />, text: `Conta ${brl(opp.avg_bill, 0)}` } : null,
-    opp.system_power ? { icon: <Zap className="h-3 w-3" />, text: `${fmtNum(opp.system_power, 2)} kWp` } : info?.proposal.power_kwp ? { icon: <Zap className="h-3 w-3" />, text: `${fmtNum(info.proposal.power_kwp, 2)} kWp` } : null,
+    opp.system_power ? { icon: <Zap className="h-3 w-3" />, text: `${fmtNum(opp.system_power, 2)} kWp` } : info?.proposal?.power_kwp ? { icon: <Zap className="h-3 w-3" />, text: `${fmtNum(info.proposal.power_kwp, 2)} kWp` } : null,
   ].filter(Boolean) as { icon: React.ReactNode; text: string }[];
 
   return (
@@ -1037,7 +1051,7 @@ function OppCard({
               "mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-all cursor-pointer",
               isSelected
                 ? "bg-lime-500 border-lime-400 text-zinc-950 shadow-sm shadow-lime-500/50 opacity-100"
-                : "border-zinc-700 bg-zinc-800/80 text-transparent opacity-0 group-hover:opacity-100 hover:border-lime-500"
+                : "border-zinc-700 bg-zinc-800/80 text-transparent opacity-60 sm:opacity-0 sm:group-hover:opacity-100 hover:border-lime-500"
             )}
             title={isSelected ? "Desmarcar lead" : "Selecionar lead"}
           >
@@ -1081,7 +1095,7 @@ function OppCard({
         </div>
         {opp.phone && (
           <a
-            href={whatsappUrl(opp.phone, `Olá ${opp.title.split(" ")[0]}! Aqui é da Quark Energia.`)}
+            href={whatsappUrl(opp.phone, `Olá ${(opp.title ?? "").split(" ")[0] || "Cliente"}! Aqui é da Quark Energia.`)}
             target="_blank"
             rel="noreferrer"
             onClick={(e) => e.stopPropagation()}

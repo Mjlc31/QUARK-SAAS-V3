@@ -245,7 +245,7 @@ function ContractCard({ group: g, authors, onView, onEdit, onSend }: {
           {v.status === "gerado" && <Button size="sm" onClick={() => onSend(v)}><Send className="h-4 w-4" /> Enviar para assinatura</Button>}
           {v.status === "enviado_assinatura" && link && (
             <>
-              <Button size="sm" variant="secondary" onClick={() => navigator.clipboard.writeText(link).then(() => toast.success("Link copiado"))}><Copy className="h-4 w-4" /> Link</Button>
+              <Button size="sm" variant="secondary" onClick={() => navigator.clipboard.writeText(link).then(() => toast.success("Link copiado")).catch(() => toast.error("Não foi possível copiar o link"))}><Copy className="h-4 w-4" /> Link</Button>
               <Button size="sm" variant="secondary" className="text-emerald-300" onClick={() => window.open(`https://wa.me/?text=${encodeURIComponent(`Olá! Segue o contrato para assinatura digital: ${link}`)}`, "_blank")}>
                 <MessageCircle className="h-4 w-4" /> WhatsApp
               </Button>

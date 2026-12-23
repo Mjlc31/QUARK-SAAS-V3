@@ -229,6 +229,7 @@ export function useClientProjectTracking(clientId?: string) {
               .from('project_tracking')
               .select('*')
               .eq('client_id', clientId)
+              .is('deleted_at', null)
               .order('started_at', { ascending: true }),
             1500
           );
@@ -269,8 +270,8 @@ export function useClientProjectTracking(clientId?: string) {
         }
       } catch {}
 
-      // 4. Constrói fases padrão com 'compra_kit' como fase atual inicial
-      const defaultPhases = buildClientTrackingPhases(clientId, 'compra_kit', 'Equipamentos faturados e nota fiscal emitida.');
+      // 4. Constrói fases padrão com 'venda_confirmada' como fase inicial
+      const defaultPhases = buildClientTrackingPhases(clientId, 'venda_confirmada', 'Contrato assinado e documentação validada para início da engenharia.');
       return defaultPhases;
     },
     enabled: !!clientId,
@@ -386,8 +387,43 @@ export function useAdvancePhase() {
     }) => {
       if (clientId) {
         const updated = buildClientTrackingPhases(clientId, nextPhase, notes);
-        localStorage.setItem(`quark_client_tracking_${clientId}`, JSON.stringify(updated));
-        return updated.find(p => p.is_current) as ProjectTrackingPhase;
+        try {
+          localStorage.setItem(`quark_client_tracking_${clientId}`, JSON.stringify(updated));
+        } catch {}
+
+        let persisted = false;
+        const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(clientId);
+
+        try {
+          const res = await withTimeout(
+            fetch(`/api/portal/project/${encodeURIComponent(clientId)}/advance`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ nextPhase, nextPhaseLabel, notes }),
+            }),
+            4000
+          );
+          if (res.ok) persisted = true;
+        } catch {}
+
+        if (isUuid) {
+          const { data: rpcRes, error: rpcErr } = await withTimeout(
+            supabase.rpc('set_client_tracking_phase', {
+              p_client_id: clientId,
+              p_phase: nextPhase,
+              p_phase_label: nextPhaseLabel,
+              p_notes: notes || null,
+            }),
+            8000
+          );
+          if (!rpcErr && rpcRes) {
+            persisted = true;
+            return rpcRes as ProjectTrackingPhase;
+          }
+          if (!persisted && rpcErr) throw new Error(rpcErr.message);
+        }
+
+        if (persisted) return updated.find(p => p.is_current) as ProjectTrackingPhase;
       }
 
       const now = new Date().toISOString();
@@ -466,8 +502,11 @@ export function useActiveProjectsTracking() {
           .from('project_tracking')
           .select(`
             *,
+            client:client_portal_users (
+              id, name, phone, system_size_kw
+            ),
             opportunities (
-              id, title, amount, status, phone, email
+              id, title, client_name, system_power, amount, status, phone, email
             )
           `)
           .eq('is_current', true)

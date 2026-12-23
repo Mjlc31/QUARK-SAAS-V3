@@ -23,7 +23,26 @@ import { supabase } from './services/supabase.js';
 dotenv.config();
 
 // ─── Init ─────────────────────────────────────────────────────────────────────
-const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
+let genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY || '');
+let dbClient = supabase;
+let retryDelayMs = 400;
+
+/** Retries an async operation up to `maxAttempts` times with linear backoff. */
+async function retryAsync(fn, maxAttempts = 3, baseDelayMs = retryDelayMs) {
+    let lastError;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        try {
+            return await fn();
+        } catch (err) {
+            lastError = err;
+            if (attempt >= maxAttempts) throw err;
+            if (baseDelayMs > 0) {
+                await new Promise(r => setTimeout(r, baseDelayMs * attempt));
+            }
+        }
+    }
+    throw lastError;
+}
 
 // Tabela de preços — atualizada pelo sync da planilha
 let PRICE_TABLE = buildDefaultPriceTable();
@@ -162,7 +181,7 @@ setInterval(() => {
             pausedContacts.delete(id);
         }
     }
-}, 60 * 60 * 1000);
+}, 60 * 60 * 1000).unref?.();
 
 // Controle de concorrência (evita respostas duplicadas pro mesmo contato)
 const processingContacts = new Set();
@@ -245,7 +264,7 @@ function isContactPaused(contactId) {
 
 // ─── Funções Auxiliares de Inteligência ───────────────────────────────────────
 async function syncLeadToCRM(contactId, contactName, conv) {
-    if (!supabase) return;
+    if (!dbClient) return;
     try {
         const id = contactId.replace('@c.us', '');
         const leadObj = {
@@ -261,7 +280,7 @@ async function syncLeadToCRM(contactId, contactName, conv) {
             history: [] // Histórico leve sincronizado no dashboard superior
         };
 
-        await supabase.from('leads').upsert({
+        await dbClient.from('leads').upsert({
             id,
             data: leadObj,
             updated_at: new Date().toISOString()
@@ -279,8 +298,7 @@ async function generateSummary(conv) {
         const historyText = conv.history.map(m => `${m.role === 'model' ? 'Bot' : 'Cliente'}: ${m.parts[0].text}`).join('\n');
         const prompt = `Faça um resumo de 1 parágrafo bem curto desta conversa (3 a 4 linhas) para que o vendedor humano saiba o contexto antes de assumir o atendimento. Foco no valor da conta, cidade e principal dúvida/objeção do cliente.\n\nConversa:\n${historyText}`;
 
-        const { default: pRetry } = await import('p-retry');
-        const result = await pRetry(() => model.generateContent(prompt), { retries: 3 });
+        const result = await retryAsync(() => model.generateContent(prompt));
         conv.summary = result.response.text().trim();
         console.log(`\n📋 RESUMO PARA O VENDEDOR (${conv.contactName}):\n${conv.summary}\n`);
     } catch (err) {
@@ -331,8 +349,7 @@ async function generateReply(contactId, contactName, userMessage) {
             history: conv.history.slice(0, -1),
         });
 
-        const { default: pRetry } = await import('p-retry');
-        const result = await pRetry(() => chat.sendMessage(userMessage), { retries: 3 });
+        const result = await retryAsync(() => chat.sendMessage(userMessage));
         const rawText = result.response.text().trim();
 
         // Parse JSON
@@ -420,8 +437,7 @@ ${historyText}
 
 Sua sugestão de resposta pronta:`;
 
-        const { default: pRetry } = await import('p-retry');
-        const result = await pRetry(() => model.generateContent(prompt), { retries: 3 });
+        const result = await retryAsync(() => model.generateContent(prompt));
         return result.response.text().trim();
     } catch (err) {
         console.error('Erro ao gerar sugestão para humano:', err.message);
@@ -515,6 +531,19 @@ export const spinAgent = {
         scheduled: [...conversations.values()].filter(c => c.visitScheduled).length,
         disqualified: [...conversations.values()].filter(c => c.disqualified).length,
     }),
+    /** Internal test hooks for injecting mock Gemini/Supabase clients and resetting state. */
+    __setTestHooks: ({ genAIClient, supabaseClient, delayMs, reset } = {}) => {
+        if (genAIClient !== undefined) genAI = genAIClient;
+        if (supabaseClient !== undefined) dbClient = supabaseClient;
+        if (delayMs !== undefined) retryDelayMs = delayMs;
+        if (reset) {
+            conversations.clear();
+            pausedContacts.clear();
+            processingContacts.clear();
+            PRICE_TABLE = buildDefaultPriceTable();
+            PRICE_TABLE_JSON = buildDefaultPriceTableJSON();
+        }
+    },
 };
 
 export default spinAgent;

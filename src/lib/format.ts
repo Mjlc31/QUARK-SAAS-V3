@@ -85,3 +85,16 @@ export function isDateExpired(iso: string | null | undefined, now = new Date()):
   const d = String(now.getDate()).padStart(2, "0");
   return datePart < `${y}-${m}-${d}`;
 }
+
+/**
+ * Data só de dia ('YYYY-MM-DD', como vem do Postgres `date`), exibida em dd/mm/aaaa.
+ * Não passa por `new Date(str)`: essa forma vira UTC 00:00 e mostra o dia anterior no Brasil (GMT-3).
+ * Outros formatos (ex.: timestamp) continuam pelo caminho normal.
+ */
+export function formatDateOnlyBR(v: string | null | undefined): string | null {
+  if (!v) return null;
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v);
+  if (m) return `${m[3]}/${m[2]}/${m[1]}`;
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? null : d.toLocaleDateString("pt-BR");
+}

@@ -44,7 +44,7 @@ Decisão: **nenhuma coluna nova em `proposals`/`opportunities`**. Tudo que o ban
 
 ## 4. Backend em produção e DOCX → PDF
 
-- O backend Express roda na máquina própria da Quark (`iniciar_sistema.sh`: `docker compose up -d` + `npm run server`, IP de LAN `192.168.0.149`, porta 3005 no `.env`). O frontend é estático (Vercel/Netlify). Não há Dockerfile do backend nem PaaS.
+- O backend Express roda na máquina própria da Quark (`iniciar_sistema.sh`: `docker compose up -d` + `npm run server`, IP de LAN `192.168.0.149`, porta 3005 no `.env`). O frontend é estático (Vercel). Não há Dockerfile do backend nem PaaS.
 - LibreOffice (`soffice`) **não está instalado** nessa máquina; Docker Desktop está instalado.
 - Escolha: **Gotenberg** (`gotenberg/gotenberg:8`) como serviço no `docker-compose.yml` que já sobe Evolution/n8n, exposto em `localhost:3010`, configurado por `GOTENBERG_URL`. É o LibreOffice empacotado com API HTTP: mesma fidelidade do `soffice`, sem instalar nada no host e sem processo `soffice` concorrente travando. Fallback: `soffice` local, se existir. Sem nenhum dos dois, o contrato sai só em DOCX e a versão registra o aviso (o DOCX é o documento-base; o PDF é conveniência).
 - Banco/Storage: o backend **não tem** `SUPABASE_SERVICE_ROLE_KEY`; as rotas novas usam o JWT do próprio usuário (`supabaseAs(token)`), então a RLS vale exatamente como no frontend.

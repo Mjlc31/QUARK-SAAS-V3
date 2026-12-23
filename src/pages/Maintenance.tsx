@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { formatDateOnlyBR } from '../lib/format';
 import { 
   Wrench, 
   Search, 
@@ -273,7 +274,7 @@ const Maintenance: React.FC = () => {
                       </div>
                       <div className="text-xs text-slate-400 mb-3 space-y-1">
                         <p className="capitalize">{service.service_type}</p>
-                        <p className="flex items-center gap-1"><Calendar size={12}/> {service.scheduled_date ? new Date(service.scheduled_date).toLocaleDateString('pt-BR') : 'Sem data'}</p>
+                        <p className="flex items-center gap-1"><Calendar size={12}/> {formatDateOnlyBR(service.scheduled_date) ?? 'Sem data'}</p>
                       </div>
                       <div className="flex justify-between items-center pt-3 border-t border-white/5">
                         <div>
@@ -350,7 +351,7 @@ const Maintenance: React.FC = () => {
                         </span>
                       </td>
                       <td className="p-4 text-sm text-slate-400">
-                        {service.scheduled_date ? new Date(service.scheduled_date).toLocaleDateString('pt-BR') : '-'}
+                        {formatDateOnlyBR(service.scheduled_date) ?? '-'}
                       </td>
                       <td className="p-4 text-sm font-bold text-lime-400 font-mono">{fmt(service.price)}</td>
                       <td className="p-4 text-sm font-bold text-blue-400 font-mono">{fmt(service.price - service.cost)}</td>

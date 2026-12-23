@@ -2,6 +2,7 @@ import express from 'express';
 import http from 'http';
 import { Server } from 'socket.io';
 import cors from 'cors';
+import helmet from 'helmet';
 import dotenv from 'dotenv';
 import rateLimit from 'express-rate-limit';
 import axios from 'axios';
@@ -11,7 +12,6 @@ import { GoogleGenerativeAI } from '@google/generative-ai';
 import { z } from 'zod';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { insertTaskIntoCalendar } from './googleCalendar.js';
 import spinAgent from './spinAgent.js';
 import ticketsRouter from './routes/tickets.js';
 import maintenanceRouter from './routes/maintenance.js';
@@ -25,12 +25,20 @@ import opportunitiesRouter from './routes/opportunities.js';
 import proposalsRouter from './routes/proposals.js';
 import contratosRouter from './routes/contratos.js';
 import socialRouter, { initSocialCronWorker } from './routes/social.js';
-import { supabase } from './services/supabase.js';
+import { checkSupabaseHealth, supabase } from './services/supabase.js';
 import { requireTeam, requireUser, socketRequireTeam, requireWebhookSecret } from './middleware/auth.js';
 
-dotenv.config();
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+dotenv.config({ path: path.resolve(__dirname, '../.env') });
+dotenv.config({ path: path.resolve(__dirname, '.env'), override: true });
 
 const app = express();
+app.use(helmet({
+  contentSecurityPolicy: false,
+  crossOriginResourcePolicy: { policy: 'cross-origin' },
+}));
 const server = http.createServer(app);
 
 // ─── CORS & Body Parsers ───────────────────────────────────────────────────
@@ -65,11 +73,25 @@ app.use(cors({
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
   credentials: true
 }));
-app.use(express.json({ limit: '50mb' }));
+app.use(express.json({
+  limit: '50mb',
+  verify: (req, _res, buf) => {
+    req.rawBody = buf;
+  }
+}));
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
+// Rate limiting em rotas públicas e endpoints sensíveis/custosos
+const publicApiLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 120,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { success: false, error: 'Muitas requisições. Aguarde um instante.' }
+});
+app.use('/api/public/', publicApiLimiter);
+app.use('/api/ocr', publicApiLimiter);
+app.use('/api/evolution/logout', publicApiLimiter);
 
 // Servir arquivos de mídia e uploads estáticos (públicos para a Meta buscar).
 // sandbox + nosniff: um .html/.svg enviado não executa script na origem do backend.
@@ -94,7 +116,8 @@ app.set('io', io);
 // ─── Environment & Config ──────────────────────────────────────────────────
 const PORT = process.env.PORT || 3001;
 const EVOLUTION_API_URL = process.env.EVOLUTION_API_URL || 'http://localhost:8082';
-const EVOLUTION_API_KEY = process.env.EVOLUTION_API_KEY || 'quark_senha_secreta_123';
+const EVOLUTION_API_KEY = process.env.EVOLUTION_API_KEY || '';
+if (!EVOLUTION_API_KEY) console.warn('⚠️  EVOLUTION_API_KEY ausente: chamadas à Evolution API vão falhar.');
 const INSTANCE_NAME = 'quark';
 const EVOLUTION_WEBHOOK_SECRET = process.env.EVOLUTION_WEBHOOK_SECRET || '';
 if (!EVOLUTION_WEBHOOK_SECRET) console.warn('⚠️  EVOLUTION_WEBHOOK_SECRET ausente: o webhook da Evolution API vai recusar todas as chamadas.');
@@ -167,8 +190,11 @@ app.get(['/api/status', '/status'], requireTeam, async (req, res) => {
     evoStatus = 'disconnected';
   }
 
+  const supabaseHealth = await checkSupabaseHealth(2500);
+
   res.json({
     ok: true,
+    supabase: supabaseHealth,
     whatsappConnected: clientReady,
     evolutionState: evoStatus,
     agentEnabled,
@@ -294,7 +320,7 @@ app.post(['/api/evolution/send', '/whatsapp/send', '/message/sendText', '/messag
 });
 
 // 4. Logout / Desconectar
-app.all(['/api/evolution/logout', '/disconnect', '/instance/logout', '/instance/logout/:instanceName'], async (req, res) => {
+app.all(['/api/evolution/logout', '/disconnect', '/instance/logout', '/instance/logout/:instanceName'], requireTeam, async (req, res) => {
   const instance = req.params.instanceName || INSTANCE_NAME;
   try {
     await evoClient.delete(`/instance/logout/${instance}`);
@@ -495,7 +521,7 @@ app.post('/agent/suggest/:contactId', requireTeam, async (req, res) => {
   try {
     const { contactId } = req.params;
     const { messages } = req.body;
-    const suggestion = await spinAgent.generateSuggestionForHuman(contactId, messages || []);
+    const suggestion = await spinAgent.generateSuggestionForHuman(messages || []);
     res.json({ ok: true, suggestion });
   } catch (err) {
     console.error('Erro na sugestão IA:', err);
@@ -507,34 +533,6 @@ app.get('/agent/context/:contactId', requireTeam, (req, res) => {
   const { contactId } = req.params;
   res.json(spinAgent.getContactContext(contactId));
 });
-
-// ─── Notificação de Tarefas & Google Agenda ────────────────────────────────
-app.post('/agent/task-notify', requireTeam, async (req, res) => {
-  try {
-    const { title, assignee, assigneePhone, priority, deadline, notifyWhatsapp, insertCalendar } = req.body;
-
-    let whatsappSent = false;
-    if (notifyWhatsapp && assigneePhone) {
-      const timeOfDay = new Date().getHours() < 12 ? 'Bom dia' : 'Boa tarde';
-      const dateText = deadline ? new Date(deadline).toLocaleDateString('pt-BR') : 'Sem data definida';
-      const emoji = priority === 'High' ? '🔴 URGENTE' : priority === 'Medium' ? '🟡 Atenção' : '🟢 Informativo';
-      const message = `*${timeOfDay}, ${assignee}!*\n\nVocê recebeu uma nova tarefa no Quark OS:\n\n*${emoji}: ${title}*\nPrazo: ${dateText}\n\nFavor confirmar recebimento no sistema.`;
-      const result = await sendWhatsAppMessage(assigneePhone, message);
-      whatsappSent = result.ok;
-    }
-
-    let calendarInserted = false;
-    if (insertCalendar) {
-      calendarInserted = await insertTaskIntoCalendar({ title, assignee, priority, deadline });
-    }
-
-    res.json({ ok: true, whatsappSent, calendarInserted });
-  } catch (error) {
-    console.error('[TASK-NOTIFY ERROR]:', error);
-    res.status(500).json({ ok: false, error: error.message });
-  }
-});
-
 
 // ─── Rotas Modulares do Quark SaaS ─────────────────────────────────────────
 // Usadas também pelo portal do cliente: checagem de dono dentro de cada router
@@ -578,12 +576,12 @@ const handlePublicDocument = async (req, res) => {
 
       const { data: signer } = await sb
         .from('document_signers')
-        .select('*, document:documents(*)')
+        .select('id, role, name, cpf, signed_at, signed_name, document:documents(id, kind, title, data, status, created_at, completed_at, hash)')
         .eq('token', token)
         .maybeSingle();
 
-      if (signer) return res.json({ document: signer.document, signer });
-      return res.json({ ok: true });
+      if (signer && signer.document) return res.json({ document: signer.document, signer });
+      return res.status(404).json({ ok: false, error: 'Documento não encontrado' });
     }
 
     // 2. Ação: Assinar documento
@@ -593,12 +591,16 @@ const handlePublicDocument = async (req, res) => {
       const userAgent = String(req.headers['user-agent'] || '').slice(0, 300);
       const cleanName = String(name || '').trim().slice(0, 160);
       const cleanCpf = String(cpf || '').replace(/\D/g, '');
+      const cleanSignature = String(signature || '');
+      if (!cleanName || cleanSignature.length > 500000) {
+        return res.status(400).json({ ok: false, error: 'Dados de assinatura inválidos.' });
+      }
 
       const { data: signData, error: signErr } = await sb.rpc('sign_public_document', {
         p_token: token,
         p_name: cleanName,
         p_cpf: cleanCpf,
-        p_signature: String(signature || ''),
+        p_signature: cleanSignature,
         p_ip: clientIp,
         p_ua: userAgent,
       });
@@ -607,20 +609,23 @@ const handlePublicDocument = async (req, res) => {
         return res.json({ ok: true, completed: !!signData.completed, document_id: signData.document_id, data: signData });
       }
 
-      // Fallback: update direto caso RPC não esteja ativa
-      const { error: fallbackErr } = await sb
+      // Fallback seguro: atualiza apenas se ainda não foi assinado
+      const { data: updatedSigner, error: fallbackErr } = await sb
         .from('document_signers')
         .update({
           signed_at: new Date().toISOString(),
           signed_name: cleanName,
-          signature_data: signature,
+          signature: cleanSignature,
           ip: clientIp,
           user_agent: userAgent,
         })
-        .eq('token', token);
+        .eq('token', token)
+        .is('signed_at', null)
+        .select('id')
+        .maybeSingle();
 
-      if (fallbackErr) {
-        return res.status(400).json({ ok: false, error: fallbackErr.message || 'Falha ao assinar' });
+      if (fallbackErr || !updatedSigner) {
+        return res.status(400).json({ ok: false, error: fallbackErr?.message || 'Documento inválido ou já assinado.' });
       }
 
       return res.json({ ok: true, completed: true });
@@ -634,7 +639,7 @@ const handlePublicDocument = async (req, res) => {
 
     const { data: signer } = await sb
       .from('document_signers')
-      .select('*, document:documents(*)')
+      .select('id, role, name, cpf, signed_at, signed_name, document:documents(id, kind, title, data, status, created_at, completed_at, hash)')
       .eq('token', token)
       .maybeSingle();
 
@@ -645,7 +650,7 @@ const handlePublicDocument = async (req, res) => {
     return res.status(404).json({ ok: false, error: 'Documento não encontrado' });
   } catch (error) {
     console.error('[API Documentos] Erro:', error);
-    res.status(500).json({ ok: false, error: 'Erro no servidor', details: error.message });
+    res.status(500).json({ ok: false, error: 'Erro interno no servidor de documentos' });
   }
 };
 
@@ -693,6 +698,8 @@ app.get('/api/img', async (req, res) => {
       return res.status(415).send('Not an image');
     }
     res.setHeader('Content-Type', contentType);
+    res.setHeader('Content-Security-Policy', 'sandbox');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cache-Control', 'public, max-age=86400');
     res.send(response.data);
   } catch (err) {
@@ -745,6 +752,16 @@ app.post('/api/public/proposal/:token', async (req, res) => {
 
 
 
+
+// Middleware Global de Erro (retorna JSON estruturado em erros de CORS/JSON/Payload)
+app.use((err, _req, res, _next) => {
+  const status = err?.status || err?.statusCode || (err?.message === 'Not allowed by CORS' ? 403 : 500);
+  console.error('[Express Error]', err?.message || err);
+  res.status(status).json({
+    success: false,
+    error: status === 413 ? 'Payload excede o limite permitido' : status === 403 ? 'Origem não permitida' : 'Erro interno no servidor',
+  });
+});
 
 // ─── Iniciar Servidor ──────────────────────────────────────────────────────
 server.listen(PORT, async () => {
