@@ -16,11 +16,23 @@ BEGIN
   PERFORM public.create_crm_lead(base || '{"answers":{"conta":"R$ 900","gestao_servicos":["b"]}}');
   PERFORM public.create_crm_lead(base || '{"answers":{"conta":"R$ 900"}}');
   SELECT * INTO r FROM public.opportunities;
-  ASSERT r.anamnese ->> 'conta' = 'R$ 900 (antes: R$ 500)', r.anamnese ->> 'conta';
+  ASSERT r.anamnese ->> 'conta' = 'R$ 500 | depois: R$ 900', r.anamnese ->> 'conta';
   ASSERT r.anamnese -> 'gestao_servicos' = '["a","b"]' AND r.anamnese ->> 'prazo' = 'Imediato';
   -- sem respostas (ou formato errado) não apaga nada
   PERFORM public.create_crm_lead(base || '{"answers":"x","services":"y"}');
   ASSERT (SELECT anamnese = r.anamnese AND services = r.services FROM public.opportunities);
+  -- muitos reenvios longos: a original fica inteira na frente e nada passa do teto
+  FOR i IN 1..30 LOOP
+    PERFORM public.create_crm_lead(base || jsonb_build_object('answers', jsonb_build_object(
+      'observacoes', CASE WHEN i = 1 THEN 'ORIGINAL' ELSE i || repeat('y', 1500) END,
+      'gestao_servicos', (SELECT jsonb_agg('s' || i || '-' || g) FROM generate_series(1, 30) g),
+      'prazo', jsonb_build_array('lista-em-campo-de-texto'))));
+  END LOOP;
+  SELECT * INTO r FROM public.opportunities;
+  ASSERT starts_with(r.anamnese ->> 'observacoes', 'ORIGINAL | depois: 2y'), 'original perdida';
+  ASSERT length(r.anamnese ->> 'observacoes') = 3000;
+  ASSERT jsonb_array_length(r.anamnese -> 'gestao_servicos') = 20 AND r.anamnese -> 'gestao_servicos' ->> 0 = 'a';
+  ASSERT r.anamnese ->> 'prazo' = 'Imediato';
   -- lead novo sem respostas: objeto vazio (estado vazio na tela)
   PERFORM public.create_crm_lead('{"name":"Outro","phone":"00900000002"}');
   ASSERT (SELECT anamnese = '{}' AND services = '{}' FROM public.opportunities WHERE title = 'Outro');

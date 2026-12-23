@@ -38,10 +38,11 @@ BEGIN
   END;
 
   -- Respostas: só chaves conhecidas, sem vazios, com tamanho limitado (a entrada é pública).
+  -- Lista só em gestao_servicos (até 20 itens); as demais chaves são texto (até 1000 caracteres).
   SELECT coalesce(jsonb_object_agg(e.key,
            CASE jsonb_typeof(e.value)
-             WHEN 'array' THEN (SELECT coalesce(jsonb_agg(left(s.x, 200)), '[]'::jsonb) FROM (
-                 SELECT x FROM jsonb_array_elements_text(e.value) x WHERE trim(x) <> '' LIMIT 20) s)
+             WHEN 'array' THEN (SELECT coalesce(jsonb_agg(s.x), '[]'::jsonb) FROM (
+                 SELECT left(x, 200) AS x FROM jsonb_array_elements_text(e.value) x WHERE trim(x) <> '' LIMIT 20) s)
              ELSE to_jsonb(left(trim(e.value #>> '{}'), 1000))
            END), '{}'::jsonb)
     INTO v_answers
@@ -49,8 +50,8 @@ BEGIN
    WHERE e.key IN ('objetivo','imovel','propriedade','conta','consumo','concessionaria','ligacao','titular','telhado','sombra',
                    'veiculo','local_carregador','vagas','negocio','potencia_usina','ultima_limpeza','problema','gestao_servicos',
                    'uc_count','prazo','pagamento','melhor_horario','indicacao','observacoes','simulacao')
-     AND ((jsonb_typeof(e.value) IN ('string', 'number', 'boolean') AND trim(e.value #>> '{}') <> '')
-       OR (jsonb_typeof(e.value) = 'array' AND e.value <> '[]'::jsonb));
+     AND ((e.key <> 'gestao_servicos' AND jsonb_typeof(e.value) IN ('string', 'number', 'boolean') AND trim(e.value #>> '{}') <> '')
+       OR (e.key = 'gestao_servicos' AND jsonb_typeof(e.value) = 'array' AND e.value <> '[]'::jsonb));
 
   SELECT array_agg(s.x ORDER BY s.ord) INTO v_services FROM (
     SELECT x, min(ord) AS ord
@@ -72,14 +73,16 @@ BEGIN
   ORDER BY created_at DESC LIMIT 1 FOR UPDATE;
 
   IF FOUND THEN
-    -- Mescla sem apagar: chave não reenviada fica; lista soma; resposta que mudou guarda a anterior em "(antes: …)".
+    -- Mescla sem apagar: o que já está gravado fica na frente e o novo entra depois.
+    -- Teto por campo (3000 caracteres, ou 20 itens): quando enche, quem é cortado é o texto novo.
     SELECT coalesce(new_lead.anamnese, '{}'::jsonb) || coalesce(jsonb_object_agg(n.key,
              CASE
-               WHEN o.v IS NULL OR o.v = n.value THEN n.value
-               WHEN jsonb_typeof(o.v) = 'array' AND jsonb_typeof(n.value) = 'array'
-                 THEN (SELECT jsonb_agg(DISTINCT a) FROM jsonb_array_elements(o.v || n.value) a)
-               WHEN starts_with(o.v #>> '{}', (n.value #>> '{}') || ' (antes: ') THEN o.v
-               ELSE to_jsonb(left((n.value #>> '{}') || ' (antes: ' || (o.v #>> '{}') || ')', 2000))
+               WHEN o.v IS NULL THEN n.value
+               WHEN n.key = 'gestao_servicos' THEN (SELECT jsonb_agg(u.x ORDER BY u.ord) FROM (
+                   SELECT x, min(ord) AS ord FROM jsonb_array_elements(o.v || n.value) WITH ORDINALITY AS t(x, ord)
+                    GROUP BY x ORDER BY min(ord) LIMIT 20) u)
+               WHEN (n.value #>> '{}') = ANY (string_to_array(o.v #>> '{}', ' | depois: ')) THEN o.v
+               ELSE to_jsonb(left((o.v #>> '{}') || ' | depois: ' || (n.value #>> '{}'), 3000))
              END), '{}'::jsonb)
       INTO v_anamnese
       FROM jsonb_each(v_answers) n
