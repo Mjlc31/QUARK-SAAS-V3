@@ -301,16 +301,6 @@ export async function convertToClient(o: Opportunity) {
           } catch (finErr) {
             console.warn('Erro ao criar receita no financeiro Supabase:', finErr);
           }
-
-          // Atualiza cache financeiro local para resposta instantânea
-          try {
-            const cachedFinRaw = localStorage.getItem('quark_financial_transactions');
-            let cachedFin = cachedFinRaw ? JSON.parse(cachedFinRaw) : [];
-            if (!Array.isArray(cachedFin)) cachedFin = [];
-            cachedFin.unshift({ ...txRow, created_at: new Date().toISOString() });
-            localStorage.setItem('quark_financial_transactions', JSON.stringify(cachedFin));
-            window.dispatchEvent(new CustomEvent('quark_financial_updated', { detail: txRow }));
-          } catch (_) {}
         }
       }
     }

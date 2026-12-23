@@ -835,7 +835,7 @@ const CRM: React.FC = () => {
 
       {/* ─── BARRA FLUTUANTE DE AÇÕES EM LOTE ─── */}
       {selectedLeadIds.size > 0 && (
-        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 w-[calc(100vw-2rem)] sm:w-auto max-w-full flex flex-wrap items-center justify-center sm:justify-start gap-2.5 sm:gap-3 rounded-2xl bg-zinc-950/95 px-4 sm:px-5 py-3 shadow-2xl shadow-black ring-1 ring-lime-500/40 backdrop-blur-xl animate-fade-up border border-lime-500/20">
+        <div className="fixed bottom-[calc(5rem+env(safe-area-inset-bottom))] lg:bottom-6 left-1/2 -translate-x-1/2 z-50 w-[calc(100vw-2rem)] sm:w-auto max-w-full flex flex-wrap items-center justify-center sm:justify-start gap-2.5 sm:gap-3 rounded-2xl bg-zinc-950/95 px-4 sm:px-5 py-3 shadow-2xl shadow-black ring-1 ring-lime-500/40 backdrop-blur-xl animate-fade-up border border-lime-500/20">
           <div className="flex items-center gap-2 pr-3 border-r border-zinc-800">
             <span className="flex h-6 w-6 items-center justify-center rounded-full bg-lime-500 text-xs font-bold text-zinc-950">
               {selectedLeadIds.size}

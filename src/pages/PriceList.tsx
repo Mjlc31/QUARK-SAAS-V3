@@ -473,7 +473,7 @@ function KitFormModal({ initialData, onClose }: { initialData?: KitPreset, onClo
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-0">
       <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={onClose} />
-      <Card className="relative w-full max-w-2xl bg-zinc-950 shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+      <Card className="relative w-full max-w-2xl bg-zinc-950 shadow-2xl overflow-hidden flex flex-col max-h-[min(90vh,100%)]">
         <div className="flex items-center justify-between border-b border-zinc-800 p-4">
           <h2 className="text-lg font-bold text-white flex items-center gap-2">
             {isEdit ? <Edit className="h-5 w-5 text-lime-500" /> : <Package className="h-5 w-5 text-lime-500" />}

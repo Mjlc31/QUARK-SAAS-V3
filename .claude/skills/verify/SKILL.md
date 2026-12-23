@@ -37,6 +37,7 @@ Exercite só as linhas cujo gatilho aparece no diff. Em cada uma: sem erro em `r
 
 | Fluxo | Gatilho no diff | Caminho | Resultado esperado |
 |---|---|---|---|
+| Painéis no celular | `fixed inset-0` dentro de uma página, `App.tsx` (`<main>`), `Sidebar`, `index.css` | abrir o painel em 390x844 | Botão principal e de fechar acima do cabeçalho e da barra inferior. Coberto por `paineis-celular.spec.ts` (Supabase interceptado) |
 | Dimensionamento / novo orçamento | `pages/ProposalEditorPage`, `components/proposal/editor*`, `lib/pricing`, `lib/quick-estimate`, `lib/proposal-summary` | `/propostas/nova?lead=<id>` → conta de luz (`placeholder "Ex.: 450"`) → kit em `#sec-kit select` | kWp, nº de placas, geração mensal, economia e payback coerentes com a conta; sem `NaN`/`R$ 0,00` |
 | Salvar orçamento | `lib/save`, `lib/proposal-actions`, editor | botão "Salvar orçamento" / "Salvar" | Redireciona para `/propostas/:id`, toast "Orçamento salvo com sucesso!", botão não fica preso em loading (**escreve no banco: pedir ok**) |
 | PDF da proposta | `components/proposal/document*`, `lib/pdf-image`, `lib/proposal-content` | abrir proposta → exportar PDF | PDF baixa, abre, sem página em branco, números iguais aos da tela, imagens/fontes carregadas (inspecionar com Read no PDF) |
@@ -44,6 +45,7 @@ Exercite só as linhas cujo gatilho aparece no diff. Em cada uma: sem erro em `r
 | Contrato | `backend/contratos/**`, `backend/routes/contratos*`, `pages/Contracts`, `lib/contractPdfGenerator` | proposta aceita → `data-testid="abrir-gerar-contrato"` → `gerar-contrato` | Prévia cláusula 31 reflete a forma de pagamento; contrato gerado. Coberto por `contratos.spec.ts` (harness) |
 | Assinatura | `pages/PublicDocumentSign` | `/assinar/:token` | Página abre sem login e mostra o documento |
 | CRM / Kanban | `pages/CRM`, `lib/crm*`, `lib/cadence` | `/crm` | Colunas carregam, card arrasta e mantém posição após reload |
+| Financeiro: lançar / excluir | `pages/Financial` | `/financeiro` → "Lançamento Rápido" | Banco recusa ou não responde: avisa e nada muda na lista nem nos totais. Coberto por `financeiro.spec.ts` (Supabase interceptado) |
 | Captura de lead | `pages/PublicCapture`, `pages/BioLanding`, `lib/crm-leads` | `/captura`, `/bio` | Formulário valida e cria lead (**escreve no banco: pedir ok**) |
 | Automações WhatsApp/ManyChat | `backend/server.js` (webhooks), `whatsapp-backend/**` | `curl` no endpoint local na 3005 | Status 2xx com payload de exemplo; sem envio real de mensagem |
 

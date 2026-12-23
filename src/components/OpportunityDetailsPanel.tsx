@@ -116,7 +116,7 @@ export const OpportunityDetailsPanel: React.FC<Props> = ({ opportunity: o, stage
       <div className="fixed inset-0 z-[55] bg-black/60 backdrop-blur-sm" onClick={onClose} />
       <aside className="animate-slide-in-right fixed inset-y-0 right-0 z-[60] flex w-full flex-col border-l border-white/10 bg-zinc-950/95 shadow-2xl backdrop-blur-2xl md:w-[680px] xl:w-[760px]">
         {/* Cabeçalho */}
-        <header className="relative shrink-0 overflow-hidden border-b border-white/5 px-5 pt-5 pb-4 sm:px-7">
+        <header className="relative shrink-0 overflow-hidden border-b border-white/5 px-5 pt-[max(1.25rem,env(safe-area-inset-top))] pb-4 sm:px-7">
           <div className="pointer-events-none absolute -top-40 -right-32 h-80 w-80 rounded-full bg-lime-500/10 blur-[90px]" />
           <div className="relative flex items-center justify-between gap-3">
             <select
@@ -230,7 +230,7 @@ export const OpportunityDetailsPanel: React.FC<Props> = ({ opportunity: o, stage
           ))}
         </nav>
 
-        <div className="custom-scrollbar flex-1 overflow-y-auto px-5 py-6 sm:px-7">
+        <div className="custom-scrollbar flex-1 overflow-y-auto px-5 pt-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:px-7">
           {tab === "geral" && (
             <div className="grid gap-6">
               {o.status === "Perdido" && o.loss_reason && (
