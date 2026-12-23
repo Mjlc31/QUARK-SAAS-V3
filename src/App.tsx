@@ -83,7 +83,7 @@ const MainLayout: React.FC = () => {
         </button>
       </div>
 
-      <main className="lg:ml-72 p-4 pt-[calc(72px+env(safe-area-inset-top))] pb-[calc(6rem+env(safe-area-inset-bottom))] lg:pb-10 lg:pt-10 lg:p-10 relative z-10 h-[100dvh] overflow-y-auto overflow-x-hidden overscroll-contain custom-scrollbar">
+      <main className="app-main lg:ml-72 p-4 pt-[calc(72px+env(safe-area-inset-top))] pb-[calc(6rem+env(safe-area-inset-bottom))] lg:pb-10 lg:pt-10 lg:p-10 relative z-10 h-[100dvh] overflow-y-auto overflow-x-hidden overscroll-contain custom-scrollbar">
         <Suspense fallback={<SkeletonLoader />}>
           <Routes location={location} key={location.pathname}>
             {/* Core 11 Routes */}

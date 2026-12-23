@@ -932,15 +932,15 @@ const Conversations: React.FC = () => {
             {showContactPanel && activeChat && (
                 <>
                     {/* Mobile overlay backdrop */}
-                    <div className="fixed inset-0 bg-black/60 z-40 md:hidden" onClick={() => setShowContactPanel(false)} />
+                    <div className="fixed inset-0 bg-black/60 z-50 md:hidden" onClick={() => setShowContactPanel(false)} />
                     <div className="
                         fixed right-0 top-0 bottom-0 w-[85%] max-w-sm z-50
                         md:static md:w-80 md:z-auto
-                        border-l border-white/5 bg-[#050b14] flex flex-col shrink-0 overflow-y-auto relative isolate
+                        border-l border-white/5 bg-[#050b14] flex flex-col shrink-0 overflow-y-auto isolate pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]
                         animate-in slide-in-from-right duration-200
                     ">
                         {/* Close button (mobile) */}
-                        <button onClick={() => setShowContactPanel(false)} className="md:hidden absolute top-4 right-4 p-2 text-slate-400 hover:text-white z-10">
+                        <button onClick={() => setShowContactPanel(false)} className="md:hidden absolute top-[max(1rem,env(safe-area-inset-top))] right-4 p-2 text-slate-400 hover:text-white z-10">
                             <X size={20} />
                         </button>
 

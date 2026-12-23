@@ -319,7 +319,7 @@ const TicketAdmin: React.FC = () => {
           <div className="bg-[#09090b] w-full md:w-[600px] h-full md:h-[95vh] md:rounded-3xl border-l md:border border-white/10 shadow-2xl flex flex-col animate-slide-in-right overflow-hidden">
             
             {/* Drawer Header */}
-            <div className="p-6 border-b border-white/10 bg-zinc-900/50 flex-shrink-0">
+            <div className="p-6 pt-[max(1.5rem,env(safe-area-inset-top))] border-b border-white/10 bg-zinc-900/50 flex-shrink-0">
               <div className="flex items-center justify-between mb-4">
                 <div className="flex gap-2 items-center">
                   <span className={`px-2 py-1 text-[10px] rounded uppercase font-bold tracking-wider ${STATUS_STYLES[selectedTicket.status]}`}>
@@ -409,7 +409,7 @@ const TicketAdmin: React.FC = () => {
             </div>
 
             {/* Input Area */}
-            <div className="p-4 bg-zinc-900 border-t border-white/10 flex gap-2">
+            <div className="p-4 pb-[max(1rem,env(safe-area-inset-bottom))] bg-zinc-900 border-t border-white/10 flex gap-2">
               <textarea
                 value={replyText}
                 onChange={e => setReplyText(e.target.value)}

@@ -586,7 +586,7 @@ export function ProposalEditor({ proposal, initialLeadId }: { proposal?: Proposa
       : "";
 
   return (
-    <div className="animate-fade-up">
+    <div className="animate-fade-up pb-[calc(9rem+env(safe-area-inset-bottom))] lg:pb-0">
       {/* Cabeçalho */}
       <div className="mb-6 flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
         <div className="flex min-w-0 items-center gap-3">

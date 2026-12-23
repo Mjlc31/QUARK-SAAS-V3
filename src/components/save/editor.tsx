@@ -329,7 +329,7 @@ export function SaveEditor({ proposal, initialLeadId }: { proposal?: Proposal; i
   const status = proposal ? PROPOSAL_STATUS[proposal.status] : null;
 
   return (
-    <div className="animate-fade-up">
+    <div className="animate-fade-up pb-[calc(9rem+env(safe-area-inset-bottom))] lg:pb-0">
       <div className="mb-6 flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
         <div className="flex min-w-0 items-center gap-3">
           <Link to="/propostas?tipo=save" className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-zinc-900 text-zinc-400 shadow-xl shadow-black/20 ring-1 ring-white/10 hover:text-white">

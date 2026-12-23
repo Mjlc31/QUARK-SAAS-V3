@@ -393,7 +393,7 @@ function ContractViewer({ group, onClose, onEdit }: { group: ContractGroup; onCl
 
   return (
     <div className="fixed inset-0 z-50 flex flex-col bg-zinc-950/95 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label={`Contrato de ${v.cliente}`}>
-      <header className="flex flex-wrap items-center gap-3 border-b border-white/10 px-4 py-3 sm:px-6">
+      <header className="flex flex-wrap items-center gap-3 border-b border-white/10 px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3 sm:px-6">
         <div className="min-w-0 flex-1">
           <p className="truncate font-display font-semibold text-white">{v.cliente}</p>
           <p className="text-xs text-zinc-400">v{v.version} · {dataHora(v.created_at)}</p>
