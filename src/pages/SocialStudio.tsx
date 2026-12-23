@@ -336,21 +336,12 @@ export const SocialStudio: React.FC = () => {
         });
 
         const base64Data = await base64Promise;
-        let publicUrl = '';
-
-        try {
-          const res = await socialService.uploadMedia(base64Data, file.name, file.type || 'video/mp4');
-          if (res?.url) {
-            publicUrl = res.url;
-          }
-        } catch (uploadErr) {
-          console.warn('[SocialStudio] Falha no upload remoto, usando Blob URL local:', uploadErr);
-          publicUrl = URL.createObjectURL(file);
-        }
+        // Falha aqui cai no catch de fora e mostra o erro (sem link local fingindo que subiu).
+        const { url } = await socialService.uploadMedia(base64Data, file.name, file.type || 'video/mp4');
 
         return {
           title: file.name.replace(/\.[^/.]+$/, ''),
-          url: publicUrl || URL.createObjectURL(file),
+          url,
           thumbnail_url:
             'https://images.unsplash.com/photo-1509391365360-2e959784a276?w=600&auto=format&fit=crop&q=80',
           media_type: 'REELS' as const,

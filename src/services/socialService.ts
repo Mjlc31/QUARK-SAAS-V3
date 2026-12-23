@@ -283,6 +283,7 @@ export const socialService = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ file_data: fileData, filename, mime_type: mimeType })
     });
+    if (res.status === 401) throw new Error('Sua sessão expirou. Entre novamente para enviar.');
     const data = await res.json();
     if (!data.success) throw new Error(data.error || 'Falha no upload de mídia');
     return data;
