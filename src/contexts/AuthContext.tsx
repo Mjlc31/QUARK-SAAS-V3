@@ -3,9 +3,9 @@ import { User, ApiResult } from '../types';
 import { finalKey, finalUrl, refreshSessionSingleFlight, supabase } from '../lib/supabaseClient';
 import { dropLiveCache } from '../lib/live';
 
-// Cópia antiga do CRM com dados pessoais: sai na abertura do app e ao sair da conta.
-const dropCrmCache = () => dropLiveCache('quark_crm_kanban_v4');
-dropCrmCache();
+// Cópias antigas com dados de clientes (CRM e financeiro): saem na abertura do app e ao sair da conta.
+const dropOldCopies = () => ['quark_crm_kanban_v4', 'quark_financial_transactions'].forEach(dropLiveCache);
+dropOldCopies();
 
 interface AuthContextType {
   user: User | null;
@@ -118,7 +118,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
       if (event === 'PASSWORD_RECOVERY') setIsRecoveryMode(true);
-      if (event === 'SIGNED_OUT') dropCrmCache();
+      if (event === 'SIGNED_OUT') dropOldCopies();
 
       if (session?.user) {
         if (initialLoadHandled && event === 'INITIAL_SESSION') return;
@@ -300,7 +300,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
   const logout = async () => {
     localStorage.removeItem('quark_offline_user');
-    dropCrmCache();
+    dropOldCopies();
     await supabase.auth.signOut();
     setUser(null);
     setIsRecoveryMode(false);

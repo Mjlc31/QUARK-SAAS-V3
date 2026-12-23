@@ -134,3 +134,21 @@ test("390px: etapa por select de 44px, filtro vazio e saída sem cópia do CRM",
   await page.locator("button:has(svg.lucide-log-out)").first().click();
   await expect.poll(() => page.evaluate(() => localStorage.getItem("quark_crm_kanban_v4"))).toBeNull();
 });
+
+test("cópia antiga do financeiro sai na abertura e ao sair; a tela carrega do banco", async ({ page }) => {
+  const venda = { id: "venda-1", description: "Venda do banco", type: "receita", category: "instalacao_residencial", amount: 1000, date: "2026-12-05", note: null, attachment_url: null };
+  const temCopia = () => page.evaluate(() => localStorage.getItem("quark_financial_transactions"));
+  await abrirCrm(page);
+  await page.route(/\/rest\/v1\/financial_transactions/, (route) => json(route, 200, [venda]));
+  await page.clock.setFixedTime(new Date("2026-12-15T15:00:00Z"));
+  await page.evaluate(() => localStorage.setItem("quark_financial_transactions", JSON.stringify([{ id: "velho", description: "Dado velho", type: "receita", category: "outros_receita", amount: 999, date: "2026-12-01" }])));
+  await page.reload(); // abertura da versão nova
+  await expect(page.getByRole("heading", { name: "Cliente Exemplo" })).toBeVisible();
+  expect(await temCopia()).toBeNull();
+  await page.goto("/financeiro");
+  await page.getByRole("button", { name: /Lançamentos/ }).first().click();
+  await expect(page.getByText("Venda do banco").first()).toBeVisible();
+  await expect(page.getByText("Dado velho")).toHaveCount(0);
+  await page.locator("button:has(svg.lucide-log-out)").first().click();
+  await expect.poll(temCopia).toBeNull();
+});
