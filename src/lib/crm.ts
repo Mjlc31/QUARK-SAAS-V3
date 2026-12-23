@@ -273,7 +273,7 @@ export async function convertToClient(o: Opportunity) {
         if (validOppId) {
           const { data: exTx } = await supabase
             .from('financial_transactions')
-            .select('id, amount')
+            .select('id')
             .eq('opportunity_id', validOppId)
             .eq('type', 'receita')
             .is('deleted_at', null)
@@ -281,17 +281,8 @@ export async function convertToClient(o: Opportunity) {
           if (exTx && exTx.length > 0) existingTx = exTx[0];
         }
 
-        if (existingTx) {
-          // Atualiza se o valor do contrato foi renegociado no CRM
-          if (Number(existingTx.amount) !== contractAmount) {
-            await supabase.from('financial_transactions').update({
-              amount: contractAmount,
-              description: `Venda Solar — ${fullClient.name}`,
-              updated_at: new Date().toISOString()
-            }).eq('id', existingTx.id);
-            window.dispatchEvent(new CustomEvent('quark_financial_updated'));
-          }
-        } else {
+        // Renegociação de valor é tratada pelo trigger handle_opportunity_won, que preserva os valores reais.
+        if (!existingTx) {
           const txRow = {
             id: typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : undefined,
             description: `Venda Solar — ${fullClient.name}`,
