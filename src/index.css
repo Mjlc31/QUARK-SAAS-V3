@@ -274,6 +274,29 @@
 }
 
 /* ═══════════════════════════════════════════════════════════════════
+   PAINÉIS NO CELULAR — abertos dentro do <main>, que tem z-10 e fica sob o cabeçalho (z-30) e a barra inferior (z-40)
+   Fora de @layer porque o index.html redefine .animate-enter sem camada, e isso venceria aqui.
+   ═══════════════════════════════════════════════════════════════════ */
+@media (width < 64rem) {
+  /* Só enquanto há painel aberto: com z-index fixo, o conteúdo da página (há até z-60) passaria por cima do cabeçalho e do menu.
+     `fixed inset-0` vazio e sem fundo é só o "clique fora" dos menus suspensos. */
+  .app-main:has(.fixed.inset-0:is(:not(:empty), [class*="bg-"])) {
+    z-index: 50;
+    background-color: var(--color-quark-bg);
+  }
+  /* `forwards` deixa um transform na página depois da animação, e ele prende o `fixed` dos painéis à página em vez da tela */
+  .app-main .animate-enter, .app-main .animate-fade-up {
+    animation-fill-mode: backwards;
+  }
+  /* Modal centralizado: fora do notch e da barra de gestos, e rola quando é mais alto que a tela */
+  .app-main .fixed.inset-0.items-center.justify-center {
+    padding: max(1rem, env(safe-area-inset-top)) 1rem max(1rem, env(safe-area-inset-bottom));
+    overflow-y: auto;
+  }
+  .app-main .fixed.inset-0.items-center.justify-center > * { margin-block: auto; }
+}
+
+/* ═══════════════════════════════════════════════════════════════════
    KEYFRAMES
    ═══════════════════════════════════════════════════════════════════ */
 @keyframes fadeIn {

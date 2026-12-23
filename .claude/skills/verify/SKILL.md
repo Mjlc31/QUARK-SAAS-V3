@@ -37,6 +37,7 @@ Exercite só as linhas cujo gatilho aparece no diff. Em cada uma: sem erro em `r
 
 | Fluxo | Gatilho no diff | Caminho | Resultado esperado |
 |---|---|---|---|
+| Painéis no celular | `fixed inset-0` dentro de uma página, `App.tsx` (`<main>`), `Sidebar`, `index.css` | abrir o painel em 390x844 | Botão principal e de fechar acima do cabeçalho e da barra inferior. Coberto por `paineis-celular.spec.ts` (Supabase interceptado) |
 | Dimensionamento / novo orçamento | `pages/ProposalEditorPage`, `components/proposal/editor*`, `lib/pricing`, `lib/quick-estimate`, `lib/proposal-summary` | `/propostas/nova?lead=<id>` → conta de luz (`placeholder "Ex.: 450"`) → kit em `#sec-kit select` | kWp, nº de placas, geração mensal, economia e payback coerentes com a conta; sem `NaN`/`R$ 0,00` |
 | Salvar orçamento | `lib/save`, `lib/proposal-actions`, editor | botão "Salvar orçamento" / "Salvar" | Redireciona para `/propostas/:id`, toast "Orçamento salvo com sucesso!", botão não fica preso em loading (**escreve no banco: pedir ok**) |
 | PDF da proposta | `components/proposal/document*`, `lib/pdf-image`, `lib/proposal-content` | abrir proposta → exportar PDF | PDF baixa, abre, sem página em branco, números iguais aos da tela, imagens/fontes carregadas (inspecionar com Read no PDF) |
