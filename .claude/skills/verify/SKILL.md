@@ -44,6 +44,7 @@ Exercite só as linhas cujo gatilho aparece no diff. Em cada uma: sem erro em `r
 | Contrato | `backend/contratos/**`, `backend/routes/contratos*`, `pages/Contracts`, `lib/contractPdfGenerator` | proposta aceita → `data-testid="abrir-gerar-contrato"` → `gerar-contrato` | Prévia cláusula 31 reflete a forma de pagamento; contrato gerado. Coberto por `contratos.spec.ts` (harness) |
 | Assinatura | `pages/PublicDocumentSign` | `/assinar/:token` | Página abre sem login e mostra o documento |
 | CRM / Kanban | `pages/CRM`, `lib/crm*`, `lib/cadence` | `/crm` | Colunas carregam, card arrasta e mantém posição após reload |
+| Financeiro: lançar / excluir | `pages/Financial` | `/financeiro` → "Lançamento Rápido" | Banco recusa ou não responde: avisa e nada muda na lista nem nos totais. Coberto por `financeiro.spec.ts` (Supabase interceptado) |
 | Captura de lead | `pages/PublicCapture`, `pages/BioLanding`, `lib/crm-leads` | `/captura`, `/bio` | Formulário valida e cria lead (**escreve no banco: pedir ok**) |
 | Automações WhatsApp/ManyChat | `backend/server.js` (webhooks), `whatsapp-backend/**` | `curl` no endpoint local na 3005 | Status 2xx com payload de exemplo; sem envio real de mensagem |
 
