@@ -44,9 +44,10 @@ import { Menu, Zap } from 'lucide-react';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LoginScreen } from './pages/auth/LoginScreen';
 import { NewPasswordScreen } from './pages/auth/NewPasswordScreen';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion } from 'framer-motion';
 
-const pageTransition = { initial: { opacity: 0, x: 20 }, animate: { opacity: 1, x: 0 }, exit: { opacity: 0, x: -20 }, transition: { duration: 0.2 } };
+// Só fade de entrada: o slide lateral + AnimatePresence mode="wait" estouravam a largura e atrasavam cada troca de tela no celular.
+const pageTransition = { initial: { opacity: 0 }, animate: { opacity: 1 }, transition: { duration: 0.15 } };
 
 const PageWrapper: React.FC<{ children: React.ReactNode }> = ({ children }) => (
   <motion.div {...pageTransition} className="h-full">
@@ -72,19 +73,19 @@ const MainLayout: React.FC = () => {
       />
 
       {/* Mobile Header */}
-      <div className="lg:hidden fixed top-0 left-0 right-0 h-14 glass-panel border-b border-white/10 z-30 flex items-center justify-between px-4">
+      <div className="lg:hidden fixed top-0 left-0 right-0 h-[calc(3.5rem+env(safe-area-inset-top))] pt-[env(safe-area-inset-top)] glass-panel border-b border-white/10 z-30 flex items-center justify-between px-4">
         <div className="flex items-center gap-2">
           <Zap size={18} className="text-lime-500" />
           <span className="font-display font-bold text-white text-lg">Quark<span className="text-lime-400">.</span></span>
         </div>
-        <button onClick={() => setIsSidebarOpen(true)} className="p-2 text-white bg-white/5 rounded-lg active:scale-90 transition-transform">
+        <button onClick={() => setIsSidebarOpen(true)} aria-label="Abrir menu" className="grid h-11 w-11 place-items-center text-white bg-white/5 rounded-lg active:scale-90 transition-transform">
           <Menu size={22} />
         </button>
       </div>
 
-      <main className="lg:ml-72 p-4 pt-[72px] pb-24 lg:pb-10 lg:pt-10 lg:p-10 relative z-10 h-[100dvh] overflow-y-auto custom-scrollbar">
+      <main className="lg:ml-72 p-4 pt-[calc(72px+env(safe-area-inset-top))] pb-[calc(6rem+env(safe-area-inset-bottom))] lg:pb-10 lg:pt-10 lg:p-10 relative z-10 h-[100dvh] overflow-y-auto overflow-x-hidden overscroll-contain custom-scrollbar">
         <Suspense fallback={<SkeletonLoader />}>
-          <AnimatePresence mode="wait"><Routes location={location} key={location.pathname}>
+          <Routes location={location} key={location.pathname}>
             {/* Core 11 Routes */}
             <Route path="/" element={<PageWrapper><Dashboard /></PageWrapper>} />
             <Route path="/crm" element={<PageWrapper><CRM /></PageWrapper>} />
@@ -123,7 +124,7 @@ const MainLayout: React.FC = () => {
             <Route path="/utility-robot" element={<PageWrapper><UtilityRobot /></PageWrapper>} />
 
             <Route path="*" element={<Navigate to="/" replace />} />
-          </Routes></AnimatePresence>
+          </Routes>
         </Suspense>
       </main>
 
@@ -147,7 +148,7 @@ const PortalLayout: React.FC = () => {
   return (
     <div className="min-h-[100dvh] bg-quark-bg text-slate-200 font-sans selection:bg-lime-500/30 overflow-hidden flex flex-col">
       <PortalNavigation />
-      <main className="flex-1 pb-20 md:pb-0 overflow-y-auto custom-scrollbar">
+      <main className="flex-1 pb-20 md:pb-0 overflow-y-auto overflow-x-hidden custom-scrollbar">
         <Suspense fallback={<SkeletonLoader />}>
           <PortalProtectedRoute>
             <Routes location={location} key={location.pathname}>
