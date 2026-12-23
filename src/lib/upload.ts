@@ -1,5 +1,7 @@
 import { supabase } from "./supabase/client";
 
+const SESSAO_EXPIRADA = "Não foi possível enviar: sua sessão expirou ou não tem permissão. Entre novamente.";
+
 /** Envia uma imagem para o Supabase Storage (bucket público "media") e devolve a URL pública. */
 export async function uploadImage(file: File, folder = "geral"): Promise<string> {
   if (!file.type.startsWith("image/")) throw new Error("Envie um arquivo de imagem (JPG, PNG ou WEBP).");
@@ -8,9 +10,13 @@ export async function uploadImage(file: File, folder = "geral"): Promise<string>
   const ext = blob.type === "image/webp" ? "webp" : file.name.split(".").pop()?.toLowerCase() || "jpg";
   const path = `${folder}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
   const sb = supabase();
+  // getSession renova o token vencido; sem sessão, avisa antes de tentar.
+  const { data: auth } = await sb.auth.getSession();
+  if (!auth.session) throw new Error(SESSAO_EXPIRADA);
   const { error } = await sb.storage.from("media").upload(path, blob, { cacheControl: "31536000", upsert: false, contentType: blob.type });
   if (error) {
     if (/bucket/i.test(error.message)) throw new Error("Armazenamento de fotos não configurado: rode novamente o supabase/schema.sql no SQL Editor.");
+    if (/jwt|unauthorized|row-level security/i.test(error.message)) throw new Error(SESSAO_EXPIRADA);
     throw new Error(error.message);
   }
   return sb.storage.from("media").getPublicUrl(path).data.publicUrl;

@@ -5,7 +5,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import axios from 'axios';
 import { GoogleGenerativeAI } from '@google/generative-ai';
-import { supabase } from '../services/supabase.js';
+import { supabase, supabaseAs } from '../services/supabase.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -528,38 +528,20 @@ router.post('/upload-media', async (req, res) => {
     if (buffer.length > 50 * 1024 * 1024) {
       return res.status(413).json({ success: false, error: 'Arquivo excede o limite de 50 MB.' });
     }
-    const cleanFilename = `${Date.now()}_${String(filename).replace(/[^a-zA-Z0-9._-]/g, '_')}`;
+    const cleanFilename = `${Date.now()}_${crypto.randomBytes(4).toString('hex')}_${String(filename).replace(/[^a-zA-Z0-9._-]/g, '_')}`;
 
-    let publicUrl = null;
-
-    // 1. Tenta upload no bucket Supabase Storage ('social-media')
-    try {
-      const { data: uploadData, error: uploadErr } = await supabase.storage
-        .from('social-media')
-        .upload(`uploads/${cleanFilename}`, buffer, {
-          contentType: mime_type,
-          upsert: true
-        });
-
-      if (!uploadErr && uploadData?.path) {
-        const { data: urlData } = supabase.storage
-          .from('social-media')
-          .getPublicUrl(`uploads/${cleanFilename}`);
-        publicUrl = urlData.publicUrl;
-      }
-    } catch (e) {
-      console.warn('[SocialAPI] Erro ao enviar para Supabase Storage:', e.message);
+    // Envia com a sessão de quem está logado (requireTeam já validou o token).
+    const token = req.headers.authorization?.replace(/^Bearer\s+/i, '');
+    const bucket = supabaseAs(token).storage.from('social-media');
+    const { error: uploadErr } = await bucket.upload(`uploads/${cleanFilename}`, buffer, {
+      contentType: cleanMime,
+      upsert: false
+    });
+    if (uploadErr) {
+      console.warn('[SocialAPI] Storage recusou o envio:', uploadErr.message);
+      return res.status(502).json({ success: false, error: 'Não foi possível salvar o arquivo. Entre novamente e tente de novo.' });
     }
-
-    // 2. Fallback: Grava em disco local em backend/uploads/social/
-    if (!publicUrl) {
-      const localFilePath = path.join(UPLOADS_DIR, cleanFilename);
-      fs.writeFileSync(localFilePath, buffer);
-
-      const host = req.get('host') || 'localhost:3001';
-      const protocol = req.protocol || 'http';
-      publicUrl = `${protocol}://${host}/uploads/social/${cleanFilename}`;
-    }
+    const publicUrl = bucket.getPublicUrl(`uploads/${cleanFilename}`).data.publicUrl;
 
     res.json({
       success: true,
@@ -570,7 +552,7 @@ router.post('/upload-media', async (req, res) => {
     });
   } catch (error) {
     console.error('[SocialAPI] Erro no upload de mídia:', error);
-    res.status(500).json({ success: false, error: error.message });
+    res.status(500).json({ success: false, error: 'Falha no envio do arquivo.' });
   }
 });
 
