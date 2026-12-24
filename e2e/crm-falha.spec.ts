@@ -202,3 +202,19 @@ test("dois serviços marcados em seguida: os dois são gravados", async ({ page 
   await servicos.nth(1).click();
   await expect.poll(() => db.row.services.length).toBe(3);
 });
+
+test("ganhar com telefone de cliente de outra venda: o cadastro não muda de dono", async ({ page }) => {
+  const db = await abrirCrm(page);
+  db.row.phone = "82900000001";
+  await page.route(/\/rest\/v1\/client_portal_users/, (route) => {
+    const req = route.request();
+    // Único cadastro com este telefone já é de outra venda: só aparece para quem não filtra por cadastro livre
+    const achou = req.method() === "GET" && req.url().includes("phone=eq.") && !req.url().includes("opportunity_id=is.null");
+    return json(route, 200, achou ? [{ id: "33333333-3333-4333-8333-333333333333" }] : []);
+  });
+  await page.reload();
+  const painel = await abrirPainel(page);
+  const gravou = page.waitForRequest((r) => r.method() !== "GET" && r.method() !== "OPTIONS" && r.url().includes("/rest/v1/client_portal_users"));
+  await painel.getByRole("button", { name: "Ganho", exact: true }).click();
+  expect((await gravou).method()).toBe("POST"); // PATCH = tirou o cadastro da outra venda
+});
