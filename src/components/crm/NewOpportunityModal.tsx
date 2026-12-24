@@ -62,6 +62,8 @@ export function NewOpportunityModal({
     if (!form.title.trim()) return toast.error("Informe o nome do cliente");
     if (phoneError) return toast.error("WhatsApp incompleto");
     if (!services.length) return toast.error("Escolha ao menos um serviço");
+    // Sem a lista, um cliente repetido seria regravado como "Lead" com valor zero (save_opportunity casa pelo telefone).
+    if (!existingOpps) return toast.error("O CRM ainda não carregou. Aguarde ou recarregue antes de cadastrar.");
     setSaving(true);
 
     try {
@@ -91,7 +93,7 @@ export function NewOpportunityModal({
         user_id: currentUserId,
       };
 
-      const oppList = existingOpps ?? [];
+      const oppList = existingOpps;
 
       const cleanDigitsInput = phoneDigits;
       const cleanEmailInput = form.email ? form.email.trim().toLowerCase() : "";

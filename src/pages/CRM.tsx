@@ -14,6 +14,7 @@ import { useLive } from "../lib/live";
 import { brl, fmtNum } from "../lib/pricing";
 import type { ProposalView } from "../lib/proposal-tracking";
 import { SERVICES, servicesOf, type ServiceId } from "../lib/services";
+import { withTimeout } from "../hooks/useProjectTracking";
 import { supabase } from "../lib/supabaseClient";
 import { DEFAULT_CADENCE, renderCopy } from "../lib/cadence";
 import { recordXpEvent } from "../lib/gamification";
@@ -79,7 +80,7 @@ async function loadCrm(): Promise<CrmData> {
 /** Grava e devolve os ids que o banco confirmou. A RLS pode recusar sem erro (0 linhas). */
 async function writeOpps(ids: string[], patch: Record<string, unknown>): Promise<Set<string>> {
   try {
-    const { data, error } = await supabase.from("opportunities").update(patch).in("id", ids).is("deleted_at", null).select("id");
+    const { data, error } = await withTimeout(supabase.from("opportunities").update(patch).in("id", ids).is("deleted_at", null).select("id"), 10_000);
     if (error) console.warn("[CRM] Banco recusou a gravação:", error.message);
     return new Set((data ?? []).map((r) => r.id as string));
   } catch (e) {
@@ -96,8 +97,9 @@ const CRM: React.FC = () => {
     ["opportunities", "proposals"],
     { fresh: true, persist: false }
   );
-  // Com erro, nada do que já estava na memória é mostrado como atual.
-  const opportunities = error ? [] : data?.opps ?? [];
+  const loaded = data?.opps ?? [];
+  // Com erro, o quadro não mostra o que já estava na memória. O painel aberto continua, para não perder o que está sendo digitado.
+  const opportunities = error ? [] : loaded;
   const { logout } = useAuth();
   const savingIds = useRef(new Set<string>());
   const [retrying, setRetrying] = useState(false);
@@ -500,7 +502,7 @@ const CRM: React.FC = () => {
   };
 
   const confirmLoss = async () => {
-    const opp = opportunities.find((o) => o.id === lossModal);
+    const opp = loaded.find((o) => o.id === lossModal);
     const reason = lossReason;
     setLossModal(null);
     setLossReason("");
@@ -508,13 +510,14 @@ const CRM: React.FC = () => {
   };
 
   const handleSaveEdit = async (id: string, updates: Partial<Opportunity>) => {
-    const before = opportunities.find((o) => o.id === id);
+    const before = loaded.find((o) => o.id === id);
     if (!before) return;
     if (updates.status === "Perdido" && before.status !== "Perdido" && !updates.loss_reason) return setLossModal(id);
     if (updates.status && updates.status !== before.status) return executeStatusChange(before, updates.status);
     // Clicar na etapa atual (ou o 2º clique de um clique duplo) não grava de novo.
     if (updates.status && Object.keys(updates).length === 1) return;
-    setOpps((prev) => prev.map((o) => (o.id === id ? { ...o, ...updates } : o)));
+    // Anotação só entra na lista depois do banco: desfazer apagaria o texto que a pessoa acabou de digitar.
+    setOpps((prev) => prev.map((o) => (o.id === id ? { ...o, ...updates, notes: o.notes } : o)));
     fetch(`/api/opportunities/${id}`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
@@ -525,9 +528,11 @@ const CRM: React.FC = () => {
     if (!saved.has(id)) {
       const previous = Object.fromEntries(Object.keys(updates).map((k) => [k, (before as any)[k]]));
       setOpps((prev) => prev.map((o) => (o.id === id ? { ...o, ...previous } : o)));
-      toast.error("Não foi possível salvar. O valor anterior foi restaurado.");
+      toast.error("notes" in updates ? "A anotação não foi salva. O texto continua aqui: clique nele e saia do campo para tentar de novo." : "Não foi possível salvar. O valor anterior foi restaurado.");
       reload();
+      return;
     }
+    if ("notes" in updates) setOpps((prev) => prev.map((o) => (o.id === id ? { ...o, notes: updates.notes } : o)));
   };
 
   const handleDelete = async (id: string) => {
@@ -546,7 +551,7 @@ const CRM: React.FC = () => {
     toast.success("Oportunidade excluída com sucesso!");
   };
 
-  const selected = opportunities.find((o) => o.id === selectedId) ?? null;
+  const selected = loaded.find((o) => o.id === selectedId) ?? null;
 
   return (
     <div className="animate-enter relative flex min-h-[calc(100dvh-8rem)] flex-col lg:h-[calc(100dvh-5rem)]">
@@ -790,7 +795,7 @@ const CRM: React.FC = () => {
 
       {isFormOpen && (
         <NewOpportunityModal
-          existingOpps={opportunities}
+          existingOpps={error || !data ? undefined : opportunities}
           onClose={() => setIsFormOpen(false)}
           onSaved={(o, merged) => {
             setOpps((prev) => (merged ? prev.map((x) => (x.id === o.id ? o : x)) : [o, ...prev]));

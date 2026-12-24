@@ -2,14 +2,14 @@
 // Dados inventados; todo o Supabase é respondido em memória. Não toca o banco.
 import { test, expect, type Page, type Route } from "@playwright/test";
 
-type Mode = "ok" | "zero" | "error" | "expired";
+type Mode = "ok" | "zero" | "error" | "expired" | "offline" | "hang"; // hang = nunca responde
 const ID = "22222222-2222-4222-8222-222222222222";
 const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "*" };
 const json = (route: Route, status: number, body: unknown) => route.fulfill({ status, headers: cors, contentType: "application/json", body: JSON.stringify(body) });
 
 async function abrirCrm(page: Page, opts: { read?: Mode; write?: Mode; delay?: number; empty?: boolean; session?: boolean } = {}) {
   const row: Record<string, any> = { id: ID, title: "Cliente Exemplo", client_name: "Cliente Exemplo", status: "Lead", pipeline_stage: "Lead", amount: 1000, system_power: 5, city: "Cidade X", services: ["solar"], segment: "solar", temperature: "morno", created_at: "2026-12-01T12:00:00Z", updated_at: "2026-12-01T12:00:00Z" };
-  const db = { row, read: opts.read ?? ("ok" as Mode), write: opts.write ?? ("ok" as Mode), patches: 0, sideEffects: [] as string[], express: 0 };
+  const db = { row, read: opts.read ?? ("ok" as Mode), write: opts.write ?? ("ok" as Mode), patches: 0, inserts: 0, sideEffects: [] as string[], express: 0 };
 
   await page.addInitScript((session) => {
     if (sessionStorage.getItem("seeded")) return;
@@ -38,11 +38,15 @@ async function abrirCrm(page: Page, opts: { read?: Mode; write?: Mode; delay?: n
     if (req.method() === "PATCH") {
       db.patches++;
       if (opts.delay) await new Promise((r) => setTimeout(r, opts.delay));
+      if (db.write === "hang") return;
+      if (db.write === "offline") return route.abort();
       if (db.write === "error") return json(route, 403, { code: "42501", message: "permission denied" });
       if (db.write === "zero") return json(route, 200, []); // RLS: recusa sem erro
       Object.assign(db.row, req.postDataJSON());
       return json(route, 200, [{ id: ID }]);
     }
+    if (req.method() === "POST") db.inserts++;
+    if (db.read === "offline") return route.abort();
     if (db.read === "error") return json(route, 500, { message: "boom" });
     if (db.read === "expired") return json(route, 401, { code: "PGRST301", message: "JWT expired" });
     return json(route, 200, opts.empty ? [] : [db.row]);
@@ -151,4 +155,50 @@ test("cópia antiga do financeiro sai na abertura e ao sair; a tela carrega do b
   await expect(page.getByText("Dado velho")).toHaveCount(0);
   await page.locator("button:has(svg.lucide-log-out)").first().click();
   await expect.poll(temCopia).toBeNull();
+});
+
+const ANOTACAO = "Visita feita: telhado colonial, quer 12 placas e pagar em 21x.";
+for (const [caso, falha] of [["recusada pelo banco", { write: "zero" }], ["com a conexão caindo", { write: "offline", read: "offline" }]] as const) {
+  test(`anotação ${caso}: o texto digitado continua na tela e pode ser salvo depois`, async ({ page }) => {
+    const db = await abrirCrm(page);
+    await abrirPainel(page);
+    Object.assign(db, falha);
+    const nota = page.getByPlaceholder(/Anotações livres/);
+    await nota.fill(ANOTACAO);
+    await nota.blur();
+    await expect(page.getByText(/A anotação não foi salva/)).toBeVisible();
+    await page.waitForTimeout(1500); // recarga que vem depois da falha
+    await expect(nota).toHaveValue(ANOTACAO);
+
+    Object.assign(db, { write: "ok", read: "ok" });
+    await nota.focus();
+    await nota.blur();
+    await expect.poll(() => db.row.notes).toBe(ANOTACAO);
+  });
+}
+
+test("gravação sem resposta: avisa e volta a etapa", async ({ page }) => {
+  await abrirCrm(page, { write: "hang" });
+  await (await abrirPainel(page)).getByRole("button", { name: "Qualificado", exact: true }).click();
+  await expect(page.getByText(/Não foi possível mudar a etapa/)).toBeVisible({ timeout: 15_000 });
+  await expect(coluna(page, "Lead").getByRole("heading", { name: "Cliente Exemplo" })).toBeVisible();
+});
+
+test("CRM não carregou: não cadastra, porque um cliente repetido seria regravado como Lead com valor zero", async ({ page }) => {
+  const db = await abrirCrm(page, { read: "error" });
+  await expect(page.getByText("Não foi possível carregar o CRM")).toBeVisible();
+  await page.getByRole("button", { name: /Nova oportunidade/ }).first().click();
+  await page.getByRole("dialog").locator("input").first().fill("Cliente Exemplo");
+  await page.getByRole("button", { name: /Salvar|Cadastrar|Criar/ }).last().click();
+  await expect(page.getByText(/O CRM ainda não carregou/)).toBeVisible();
+  expect(db.inserts).toBe(0);
+});
+
+test("dois serviços marcados em seguida: os dois são gravados", async ({ page }) => {
+  const db = await abrirCrm(page, { delay: 800 });
+  const painel = await abrirPainel(page);
+  const servicos = painel.getByRole("button", { name: /Manutenção|Projeto/ });
+  await servicos.nth(0).click();
+  await servicos.nth(1).click();
+  await expect.poll(() => db.row.services.length).toBe(3);
 });
