@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useLocation } from "react-router-dom";
 import { Check, CheckSquare, Copy, Eye, EyeOff, FileText, Flame, LayoutGrid, Link2, List, MapPin, MessageCircle, Plus, Receipt, Search, Snowflake, Trash2, X, Zap } from "lucide-react";
@@ -7,12 +7,14 @@ import { OpportunityDetailsPanel } from "../components/OpportunityDetailsPanel";
 import { NewOpportunityModal } from "../components/crm/NewOpportunityModal";
 import { ServiceBadges } from "../components/crm/ServiceBadges";
 import { cx } from "../components/ui";
+import { useAuth } from "../contexts/AuthContext";
 import { LOSS_REASONS, OPPORTUNITY_STAGES, convertToClient, formatCurrencyShort, isCold, leadScore, type OppProposal, type Opportunity } from "../lib/crm";
 import { formatPhone, relativeTime, whatsappUrl } from "../lib/format";
 import { useLive } from "../lib/live";
 import { brl, fmtNum } from "../lib/pricing";
 import type { ProposalView } from "../lib/proposal-tracking";
 import { SERVICES, servicesOf, type ServiceId } from "../lib/services";
+import { withTimeout } from "../hooks/useProjectTracking";
 import { supabase } from "../lib/supabaseClient";
 import { DEFAULT_CADENCE, renderCopy } from "../lib/cadence";
 import { recordXpEvent } from "../lib/gamification";
@@ -25,141 +27,82 @@ interface CrmData {
   views: ProposalView[];
 }
 
+const SESSION_EXPIRED = "session-expired";
+
+/** O banco é a única fonte: falha vira estado de erro na tela, nunca cache do navegador. */
 async function loadCrm(): Promise<CrmData> {
-  const getFallbackOpps = (): { opps: Opportunity[]; proposals: OppProposal[] } => {
-    try {
-      const raw = localStorage.getItem("quark_crm_kanban_v4");
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (parsed?.opps && Array.isArray(parsed.opps) && parsed.opps.length > 0) {
-          return { opps: parsed.opps, proposals: parsed.proposals || [] };
-        }
-      }
-    } catch (_) {}
+  const { data: auth } = await supabase.auth.getSession();
+  if (!auth.session) throw new Error(SESSION_EXPIRED);
 
-    try {
-      const rawDash = localStorage.getItem("quark_dashboard_crm_v4");
-      if (rawDash) {
-        const parsedDash = JSON.parse(rawDash);
-        if (Array.isArray(parsedDash) && parsedDash.length > 0) {
-          return { opps: parsedDash, proposals: [] };
-        }
-      }
-    } catch (_) {}
+  const timeoutPromise = new Promise<never>((_, reject) =>
+    setTimeout(() => reject(new Error("Supabase query timeout")), 6000)
+  );
 
-    try {
-      const rawOpps = localStorage.getItem("quark_opportunities");
-      if (rawOpps) {
-        const parsedOpps = JSON.parse(rawOpps);
-        if (Array.isArray(parsedOpps) && parsedOpps.length > 0) {
-          return { opps: parsedOpps, proposals: [] };
-        }
-      }
-    } catch (_) {}
+  const queryPromise = Promise.all([
+    Promise.resolve(
+      supabase
+        .from("opportunities")
+        .select("id, title, client_name, status, pipeline_stage, amount, value, phone, email, city, cpf_cnpj, segment, source, temperature, notes, loss_reason, created_at, updated_at, services, system_power, consumption_kwh, address, birth_date, latitude, longitude, avg_bill, roof_type, connection_type, installation_date, next_action_date, next_action_text")
+        .is("deleted_at", null)
+        .order("created_at", { ascending: false })
+    ),
+    Promise.resolve(
+      supabase
+        .from("proposals")
+        .select("id, number, lead_id, opportunity_id, client_name, title, status, final_price, power_kwp, public_token, created_at, updated_at")
+        .is("deleted_at", null)
+        .order("updated_at", { ascending: false })
+        .limit(100)
+    ),
+    Promise.resolve(
+      supabase
+        .from("proposal_views")
+        .select("id, proposal_id, viewed_at")
+        .order("viewed_at", { ascending: false })
+        .limit(300)
+    ),
+  ]);
 
-    try {
-      const rawLeads = localStorage.getItem("quark_leads");
-      if (rawLeads) {
-        const parsedLeads = JSON.parse(rawLeads);
-        if (Array.isArray(parsedLeads) && parsedLeads.length > 0) {
-          const mapped: Opportunity[] = parsedLeads.map((l: any) => ({
-            id: String(l.id),
-            title: l.name || l.title || 'Sem nome',
-            client_name: l.name || l.client_name || l.title || 'Sem nome',
-            status: l.status || 'Lead',
-            pipeline_stage: l.pipeline_stage || l.status || 'Lead',
-            amount: Number(l.value || l.amount || 0),
-            value: Number(l.value || l.amount || 0),
-            phone: l.phone || null,
-            email: l.email || null,
-            city: l.city || 'Maceió',
-            cpf_cnpj: l.cpf_cnpj || null,
-            segment: l.segment || null,
-            source: l.source || null,
-            temperature: l.temperature || 'morno',
-            notes: l.notes || null,
-            loss_reason: l.loss_reason || null,
-            created_at: l.createdAt || l.created_at || new Date().toISOString(),
-            updated_at: l.updatedAt || l.updated_at || new Date().toISOString(),
-            services: l.services || ['solar'],
-            system_power: l.system_power || (l.value ? Number((l.value / 3500).toFixed(2)) : undefined),
-            consumption_kwh: l.consumption_kwh || l.monthlyConsumption || 0
-          }));
-          return { opps: mapped, proposals: [] };
-        }
-      }
-    } catch (_) {}
+  const [oppRes, propRes, viewRes] = await Promise.race([queryPromise, timeoutPromise]);
 
-    return { opps: [], proposals: [] };
+  if (oppRes.error) {
+    const expired = oppRes.status === 401 || /jwt/i.test(oppRes.error.message);
+    throw new Error(expired ? SESSION_EXPIRED : oppRes.error.message);
+  }
+
+  return {
+    opps: ((oppRes.data ?? []) as Opportunity[]).filter((o) => o && !o.deleted_at),
+    proposals: ((propRes.data ?? []) as any[]) as OppProposal[],
+    views: ((viewRes.data ?? []) as any[]) as ProposalView[],
   };
+}
 
+/** Grava e devolve os ids que o banco confirmou. A RLS pode recusar sem erro (0 linhas). */
+async function writeOpps(ids: string[], patch: Record<string, unknown>): Promise<Set<string>> {
   try {
-    const timeoutPromise = new Promise<never>((_, reject) =>
-      setTimeout(() => reject(new Error("Supabase query timeout")), 6000)
-    );
-
-    const queryPromise = Promise.all([
-      Promise.resolve(
-        supabase
-          .from("opportunities")
-          .select("id, title, client_name, status, pipeline_stage, amount, value, phone, email, city, cpf_cnpj, segment, source, temperature, notes, loss_reason, created_at, updated_at, services, system_power, consumption_kwh, address, birth_date, latitude, longitude, avg_bill, roof_type, connection_type, installation_date, next_action_date, next_action_text")
-          .is("deleted_at", null)
-          .order("created_at", { ascending: false })
-      ),
-      Promise.resolve(
-        supabase
-          .from("proposals")
-          .select("id, number, lead_id, opportunity_id, client_name, title, status, final_price, power_kwp, public_token, created_at, updated_at")
-          .is("deleted_at", null)
-          .order("updated_at", { ascending: false })
-          .limit(100)
-      ),
-      Promise.resolve(
-        supabase
-          .from("proposal_views")
-          .select("id, proposal_id, viewed_at")
-          .order("viewed_at", { ascending: false })
-          .limit(300)
-      ),
-    ]);
-
-    let [oppRes, propRes, viewRes] = await Promise.race([queryPromise, timeoutPromise]);
-
-    let opps = ((oppRes?.data as Opportunity[]) || []).filter((o) => o && !o.deleted_at);
-    let proposals = ((propRes?.data ?? []) as any[]) as OppProposal[];
-    let views = ((viewRes?.data ?? []) as any[]) as ProposalView[];
-
-    if (opps.length > 0) {
-      const result: CrmData = { opps, proposals, views };
-      try {
-        localStorage.setItem("quark_crm_kanban_v4", JSON.stringify(result));
-      } catch (_) {}
-      return result;
-    }
-
-    // Se o Supabase retornou 0 registros (ex: RLS anônimo), recorre aos fallbacks locais protegidos
-    const fallback = getFallbackOpps();
-    if (fallback.opps.length > 0) {
-      return { opps: fallback.opps, proposals: fallback.proposals.length > 0 ? fallback.proposals : proposals, views };
-    }
-
-    return { opps: [], proposals, views };
+    const { data, error } = await withTimeout(supabase.from("opportunities").update(patch).in("id", ids).is("deleted_at", null).select("id"), 10_000);
+    if (error) console.warn("[CRM] Banco recusou a gravação:", error.message);
+    return new Set((data ?? []).map((r) => r.id as string));
   } catch (e) {
-    console.warn("⚠️ CRM: Timeout ou erro ao consultar Supabase, usando cache:", e);
-    const fallback = getFallbackOpps();
-    return { opps: fallback.opps, proposals: fallback.proposals, views: [] };
+    console.warn("[CRM] Falha ao gravar:", e);
+    return new Set();
   }
 }
 
 const CRM: React.FC = () => {
   const queryClient = useQueryClient();
-  const { data, setData, loading } = useLive(
-    loadCrm, 
-    [], 
+  const { data, setData, loading, error, reload } = useLive(
+    loadCrm,
+    [],
     ["opportunities", "proposals"],
-    { cacheKey: "quark_crm_kanban_v4" }
+    { fresh: true, persist: false }
   );
-  const opportunities = data?.opps ?? [];
+  const loaded = data?.opps ?? [];
+  // Com erro, o quadro não mostra o que já estava na memória. O painel aberto continua, para não perder o que está sendo digitado.
+  const opportunities = error ? [] : loaded;
+  const { logout } = useAuth();
+  const savingIds = useRef(new Set<string>());
+  const [retrying, setRetrying] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
   const [serviceFilter, setServiceFilter] = useState<ServiceId | "todos">("todos");
   const [showOnlyHot, setShowOnlyHot] = useState(false);
@@ -214,30 +157,18 @@ const CRM: React.FC = () => {
     const count = selectedLeadIds.size;
     const ids = Array.from(selectedLeadIds);
 
-    const nextOpps = opportunities.map((o) =>
-      selectedLeadIds.has(o.id) ? { ...o, status: newStage } : o
-    );
-    setOpps(() => nextOpps);
+    const previous = new Map(opportunities.filter((o) => selectedLeadIds.has(o.id)).map((o) => [o.id, o.status]));
+    setOpps((prev) => prev.map((o) => (previous.has(o.id) ? { ...o, status: newStage } : o)));
     setSelectedLeadIds(new Set());
 
-    Promise.allSettled(
-      ids.map((id) =>
-        fetch(`/api/opportunities/${id}`, {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ status: newStage }),
-        })
-      )
-    ).catch(() => {});
-
-    const { error: bulkUpdErr } = await supabase.from("opportunities").update({ status: newStage }).in("id", ids);
-    if (bulkUpdErr) {
-      console.warn("[CRM] Erro bulk move:", bulkUpdErr.message);
-      toast.error("Erro ao sincronizar movimentação no banco.");
-      return;
+    const saved = await writeOpps(ids, { status: newStage });
+    const failed = count - saved.size;
+    if (failed > 0) {
+      setOpps((prev) => prev.map((o) => (previous.has(o.id) && !saved.has(o.id) ? { ...o, status: previous.get(o.id)! } : o)));
+      toast.error(`${failed} ${failed === 1 ? "lead não foi movido e voltou" : "leads não foram movidos e voltaram"} para a etapa anterior.`);
+      reload();
     }
-
-    toast.success(`✅ ${count} ${count === 1 ? "lead movido" : "leads movidos"} para "${stageName}"!`);
+    if (saved.size > 0) toast.success(`✅ ${saved.size} ${saved.size === 1 ? "lead movido" : "leads movidos"} para "${stageName}"!`);
   };
 
   const handleBulkDelete = async () => {
@@ -246,10 +177,6 @@ const CRM: React.FC = () => {
     if (!confirm(`Excluir definitivamente os ${count} leads selecionados? Esta ação não pode ser desfeita.`)) return;
 
     const ids = Array.from(selectedLeadIds);
-    const nextOpps = opportunities.filter((o) => !selectedLeadIds.has(o.id));
-    setOpps(() => nextOpps);
-    setSelectedLeadIds(new Set());
-    if (selectedId && ids.includes(selectedId)) setSelectedId(null);
 
     fetch("/api/opportunities/bulk-delete", {
       method: "POST",
@@ -257,14 +184,17 @@ const CRM: React.FC = () => {
       body: JSON.stringify({ ids }),
     }).catch(() => {});
 
-    const { error: bulkDelErr } = await supabase.from("opportunities").update({ deleted_at: new Date().toISOString() }).in("id", ids);
-    if (bulkDelErr) {
-      console.warn("[CRM] Erro bulk delete:", bulkDelErr.message);
-      toast.error("Erro ao excluir leads no banco.");
-      return;
-    }
+    const saved = await writeOpps(ids, { deleted_at: new Date().toISOString() });
+    setOpps((prev) => prev.filter((o) => !saved.has(o.id)));
+    setSelectedLeadIds(new Set(ids.filter((id) => !saved.has(id))));
+    if (selectedId && saved.has(selectedId)) setSelectedId(null);
 
-    toast.success(`🗑️ ${count} ${count === 1 ? "lead excluído" : "leads excluídos"} com sucesso!`);
+    const failed = count - saved.size;
+    if (failed > 0) {
+      toast.error(`${failed} ${failed === 1 ? "lead não foi excluído" : "leads não foram excluídos"}. Tente de novo.`);
+      reload();
+    }
+    if (saved.size > 0) toast.success(`🗑️ ${saved.size} ${saved.size === 1 ? "lead excluído" : "leads excluídos"} com sucesso!`);
   };
 
   const setOpps = (fn: (o: Opportunity[]) => Opportunity[]) => setData((d) => (d ? { ...d, opps: fn(Array.isArray(d.opps) ? d.opps : []) } : d));
@@ -383,7 +313,8 @@ const CRM: React.FC = () => {
   }, [opportunities, byLead]);
 
   const executeStatusChange = async (opp: Opportunity, status: string, reason?: string) => {
-    if (opp.status === status) return;
+    if (opp.status === status || savingIds.current.has(opp.id)) return;
+    savingIds.current.add(opp.id); // clique duplo não grava nem dispara automação duas vezes
 
     let resolvedAmount = Number(opp.amount || (opp as any).value || 0);
     let resolvedPower = Number(opp.system_power || 0);
@@ -422,8 +353,25 @@ const CRM: React.FC = () => {
       loss_reason: reason || opp.loss_reason,
     };
 
-    const nextOpps = opportunities.map((o) => (o.id === opp.id ? updatedOpp : o));
-    setOpps(() => nextOpps);
+    setOpps((prev) => prev.map((o) => (o.id === opp.id ? updatedOpp : o)));
+
+    const updatePayload: Partial<Opportunity> = {
+      status,
+      ...(resolvedAmount > 0 ? { amount: resolvedAmount } : {}),
+      ...(resolvedPower > 0 ? { system_power: resolvedPower } : {})
+    };
+    if (reason) updatePayload.loss_reason = reason;
+
+    const saved = await writeOpps([opp.id], updatePayload);
+    savingIds.current.delete(opp.id);
+    // Nada de cliente, financeiro, nota, XP, tarefa ou WhatsApp sem o banco confirmar a etapa.
+    if (!saved.has(opp.id)) {
+      const { status: oldStatus, amount, system_power, loss_reason } = opp;
+      setOpps((prev) => prev.map((o) => (o.id === opp.id ? { ...o, status: oldStatus, amount, system_power, loss_reason } : o)));
+      toast.error(`Não foi possível mudar a etapa de "${opp.title}". O cartão voltou para a etapa anterior.`);
+      reload();
+      return;
+    }
 
     // Atualiza imediatamente o cache L2 do Dashboard para resposta em 0ms
     try {
@@ -448,26 +396,6 @@ const CRM: React.FC = () => {
       window.dispatchEvent(new CustomEvent('quark_financial_updated'));
       window.dispatchEvent(new CustomEvent('quark_clients_updated'));
       window.dispatchEvent(new CustomEvent('quark_prolabore_updated'));
-    }
-
-    const updatePayload: Partial<Opportunity> = {
-      status,
-      ...(resolvedAmount > 0 ? { amount: resolvedAmount } : {}),
-      ...(resolvedPower > 0 ? { system_power: resolvedPower } : {})
-    };
-    if (reason) updatePayload.loss_reason = reason;
-    fetch(`/api/opportunities/${opp.id}`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(updatePayload),
-    }).catch(() => {});
-    try {
-      const { error } = await supabase.from("opportunities").update(updatePayload).eq("id", opp.id);
-      if (error) {
-        console.warn("Supabase update error:", error.message);
-      }
-    } catch (e) {
-      console.warn("Supabase offline:", e);
     }
 
     try {
@@ -574,51 +502,56 @@ const CRM: React.FC = () => {
   };
 
   const confirmLoss = async () => {
-    const opp = opportunities.find((o) => o.id === lossModal);
-    if (opp) await executeStatusChange(opp, "Perdido", lossReason);
+    const opp = loaded.find((o) => o.id === lossModal);
+    const reason = lossReason;
     setLossModal(null);
     setLossReason("");
+    if (opp) await executeStatusChange(opp, "Perdido", reason);
   };
 
   const handleSaveEdit = async (id: string, updates: Partial<Opportunity>) => {
-    const before = opportunities.find((o) => o.id === id);
+    const before = loaded.find((o) => o.id === id);
     if (!before) return;
     if (updates.status === "Perdido" && before.status !== "Perdido" && !updates.loss_reason) return setLossModal(id);
     if (updates.status && updates.status !== before.status) return executeStatusChange(before, updates.status);
-    const nextOpps = opportunities.map((o) => (o.id === id ? { ...o, ...updates } : o));
-    setOpps(() => nextOpps);
+    // Clicar na etapa atual (ou o 2º clique de um clique duplo) não grava de novo.
+    if (updates.status && Object.keys(updates).length === 1) return;
+    // Anotação só entra na lista depois do banco: desfazer apagaria o texto que a pessoa acabou de digitar.
+    setOpps((prev) => prev.map((o) => (o.id === id ? { ...o, ...updates, notes: o.notes } : o)));
     fetch(`/api/opportunities/${id}`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(updates),
     }).catch(() => {});
-    try {
-      const { value, client_name, pipeline_stage, ...safeUpdates } = updates as any;
-      const { error } = await supabase.from("opportunities").update(safeUpdates).eq("id", id);
-      if (error) console.warn("Supabase update error:", error.message);
-    } catch (e) {
-      console.warn("Supabase offline:", e);
+    const { value, client_name, pipeline_stage, ...safeUpdates } = updates as any;
+    const saved = await writeOpps([id], safeUpdates);
+    if (!saved.has(id)) {
+      const previous = Object.fromEntries(Object.keys(updates).map((k) => [k, (before as any)[k]]));
+      setOpps((prev) => prev.map((o) => (o.id === id ? { ...o, ...previous } : o)));
+      toast.error("notes" in updates ? "A anotação não foi salva. O texto continua aqui: clique nele e saia do campo para tentar de novo." : "Não foi possível salvar. O valor anterior foi restaurado.");
+      reload();
+      return;
     }
+    if ("notes" in updates) setOpps((prev) => prev.map((o) => (o.id === id ? { ...o, notes: updates.notes } : o)));
   };
 
   const handleDelete = async (id: string) => {
     if (!confirm("Excluir esta oportunidade? Esta ação não pode ser desfeita.")) return;
-    const nextOpps = opportunities.filter((o) => o.id !== id);
-    setOpps(() => nextOpps);
-    setSelectedId(null);
     fetch(`/api/opportunities/${id}`, {
       method: "DELETE",
     }).catch(() => {});
-    try {
-      const { error } = await supabase.from("opportunities").update({ deleted_at: new Date().toISOString() }).eq("id", id);
-      if (error) console.warn("Supabase delete error:", error.message);
-    } catch (e) {
-      console.warn("Supabase offline:", e);
+    const saved = await writeOpps([id], { deleted_at: new Date().toISOString() });
+    if (!saved.has(id)) {
+      toast.error("Não foi possível excluir a oportunidade. Tente de novo.");
+      reload();
+      return;
     }
+    setOpps((prev) => prev.filter((o) => o.id !== id));
+    setSelectedId(null);
     toast.success("Oportunidade excluída com sucesso!");
   };
 
-  const selected = opportunities.find((o) => o.id === selectedId) ?? null;
+  const selected = loaded.find((o) => o.id === selectedId) ?? null;
 
   return (
     <div className="animate-enter relative flex min-h-[calc(100dvh-8rem)] flex-col lg:h-[calc(100dvh-5rem)]">
@@ -644,6 +577,22 @@ const CRM: React.FC = () => {
         </div>
       </div>
 
+      {error ? (
+        <CrmNotice
+          role="alert"
+          title={error === SESSION_EXPIRED ? "Sessão expirada" : "Não foi possível carregar o CRM"}
+          text={error === SESSION_EXPIRED ? "Entre de novo para ver as oportunidades." : "Verifique a conexão e tente de novo."}
+          action={error === SESSION_EXPIRED ? "Entrar de novo" : retrying ? "Carregando…" : "Tentar de novo"}
+          disabled={retrying}
+          onAction={async () => {
+            if (error === SESSION_EXPIRED) return logout();
+            setRetrying(true);
+            await reload();
+            setRetrying(false);
+          }}
+        />
+      ) : (
+      <>
       {/* Métricas */}
       <div className="mb-4 grid shrink-0 grid-cols-2 gap-3 lg:grid-cols-4">
         <Metric label="Pipeline ponderado" value={brl(metrics.weighted, 0)} sub={`${metrics.open} negócios abertos`} />
@@ -720,6 +669,19 @@ const CRM: React.FC = () => {
             </div>
           ))}
         </div>
+      ) : opportunities.length === 0 ? (
+        <CrmNotice title="Ainda não há oportunidades" text="Cadastre a primeira para começar o funil." action="Nova oportunidade" onAction={() => setIsFormOpen(true)} />
+      ) : filtered.length === 0 ? (
+        <CrmNotice
+          title="Nenhum resultado para este filtro"
+          text="Mude a busca ou limpe os filtros."
+          action="Limpar filtros"
+          onAction={() => {
+            setSearchTerm("");
+            setServiceFilter("todos");
+            setShowOnlyHot(false);
+          }}
+        />
       ) : viewMode === "board" ? (
         <div className="custom-scrollbar -mx-4 flex-1 overflow-x-auto overflow-y-hidden px-4 pb-4 lg:mx-0 lg:px-0">
           <div className="flex h-full min-w-max flex-row items-start gap-4">
@@ -805,6 +767,8 @@ const CRM: React.FC = () => {
           onOpen={setSelectedId} 
         />
       )}
+      </>
+      )}
 
       {selected && (
         <OpportunityDetailsPanel
@@ -831,7 +795,7 @@ const CRM: React.FC = () => {
 
       {isFormOpen && (
         <NewOpportunityModal
-          existingOpps={opportunities}
+          existingOpps={error || !data ? undefined : opportunities}
           onClose={() => setIsFormOpen(false)}
           onSaved={(o, merged) => {
             setOpps((prev) => (merged ? prev.map((x) => (x.id === o.id ? o : x)) : [o, ...prev]));
@@ -943,6 +907,18 @@ const CRM: React.FC = () => {
 export default CRM;
 
 /* ------------------------------------------------------------------ peças */
+
+function CrmNotice({ title, text, action, onAction, disabled, role }: { title: string; text: string; action: string; onAction: () => void; disabled?: boolean; role?: "alert" }) {
+  return (
+    <div role={role} className="flex flex-col items-center rounded-2xl border border-dashed border-white/10 px-6 py-16 text-center">
+      <p className="font-semibold text-zinc-100">{title}</p>
+      <p className="mt-1 max-w-sm text-sm text-zinc-500">{text}</p>
+      <button onClick={onAction} disabled={disabled} className="btn-primary mt-4 h-11 rounded-xl px-5 text-sm disabled:opacity-50">
+        {action}
+      </button>
+    </div>
+  );
+}
 
 function Metric({ label, value, sub, accent, icon, title }: { label: string; value: string; sub: string; accent?: boolean; icon?: React.ReactNode; title?: string }) {
   return (

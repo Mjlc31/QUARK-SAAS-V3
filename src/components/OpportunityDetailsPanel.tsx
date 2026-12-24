@@ -119,7 +119,20 @@ export const OpportunityDetailsPanel: React.FC<Props> = ({ opportunity: o, stage
         <header className="relative shrink-0 overflow-hidden border-b border-white/5 px-5 pt-[max(1.25rem,env(safe-area-inset-top))] pb-4 sm:px-7">
           <div className="pointer-events-none absolute -top-40 -right-32 h-80 w-80 rounded-full bg-lime-500/10 blur-[90px]" />
           <div className="relative flex items-center justify-between gap-3">
-            <div className="flex min-w-0 flex-1 overflow-hidden rounded-lg bg-zinc-900/60 ring-1 ring-white/5">
+            <select
+              aria-label="Etapa"
+              value={o.status}
+              onChange={(e) => onSave({ status: e.target.value })}
+              className="h-11 min-w-0 flex-1 rounded-lg bg-zinc-900 px-3 text-sm font-bold text-white ring-1 ring-white/10 outline-none focus:ring-2 focus:ring-lime-400 sm:hidden"
+            >
+              {currentIndex < 0 && <option value={o.status}>{o.status}</option>}
+              {stages.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+            <div className="hidden min-w-0 flex-1 overflow-hidden rounded-lg bg-zinc-900/60 ring-1 ring-white/5 sm:flex">
               {stages.map((s, i) => (
                 <button
                   key={s.id}

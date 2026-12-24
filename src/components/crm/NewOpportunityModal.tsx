@@ -62,6 +62,8 @@ export function NewOpportunityModal({
     if (!form.title.trim()) return toast.error("Informe o nome do cliente");
     if (phoneError) return toast.error("WhatsApp incompleto");
     if (!services.length) return toast.error("Escolha ao menos um serviço");
+    // Sem a lista, um cliente repetido seria regravado como "Lead" com valor zero (save_opportunity casa pelo telefone).
+    if (!existingOpps) return toast.error("O CRM ainda não carregou. Aguarde ou recarregue antes de cadastrar.");
     setSaving(true);
 
     try {
@@ -91,12 +93,7 @@ export function NewOpportunityModal({
         user_id: currentUserId,
       };
 
-      const oppList = existingOpps && existingOpps.length > 0 ? existingOpps : (() => {
-        try {
-          const raw = localStorage.getItem("quark_crm_kanban_v4");
-          return raw ? JSON.parse(raw)?.opps || [] : [];
-        } catch { return []; }
-      })();
+      const oppList = existingOpps;
 
       const cleanDigitsInput = phoneDigits;
       const cleanEmailInput = form.email ? form.email.trim().toLowerCase() : "";
@@ -162,17 +159,6 @@ export function NewOpportunityModal({
         const cachedRaw = localStorage.getItem("quark_opportunities");
         const list: Opportunity[] = cachedRaw ? JSON.parse(cachedRaw) : [];
         localStorage.setItem("quark_opportunities", JSON.stringify([savedOpp, ...list.filter((o) => o.id !== savedOpp.id)]));
-      } catch (_) {}
-
-      try {
-        const rawKanban = localStorage.getItem("quark_crm_kanban_v4");
-        if (rawKanban) {
-          const kanbanData = JSON.parse(rawKanban);
-          if (kanbanData && Array.isArray(kanbanData.opps)) {
-            kanbanData.opps = [savedOpp, ...kanbanData.opps.filter((o: any) => o.id !== savedOpp.id)];
-            localStorage.setItem("quark_crm_kanban_v4", JSON.stringify(kanbanData));
-          }
-        }
       } catch (_) {}
 
       window.dispatchEvent(new CustomEvent("quark_crm_updated", { detail: savedOpp }));

@@ -60,6 +60,15 @@ export function setLiveCache<T>(key: string, value: T) {
   setStoredCache(key, value);
 }
 
+/** Apaga um cache (memória + localStorage). */
+export function dropLiveCache(key: string) {
+  cache.delete(key);
+  try {
+    localStorage.removeItem(key);
+    localStorage.removeItem(`quark_live_${hashKey(key)}`);
+  } catch (_) {}
+}
+
 /* --------------------------------------------------------------- realtime */
 
 /** Um único canal Realtime para o app inteiro; cada tela só registra ouvintes. */
@@ -109,11 +118,13 @@ function subscribe(tables: string[], fn: () => void) {
  * Busca dados e recarrega automaticamente quando qualquer uma das tabelas
  * informadas muda no banco (Supabase Realtime).
  */
-export function useLive<T>(fetcher: () => Promise<T>, deps: unknown[], tables: string[], opts: { fresh?: boolean; cacheKey?: string } = {}) {
+export function useLive<T>(fetcher: () => Promise<T>, deps: unknown[], tables: string[], opts: { fresh?: boolean; cacheKey?: string; persist?: boolean } = {}) {
   // A chave identifica a consulta: o código da função + os parâmetros (ou chave fixa persistente).
   // `fresh`: sempre busca do banco antes de mostrar (telas de edição).
   const key = opts.cacheKey ? opts.cacheKey : (fetcher.toString() + JSON.stringify(deps));
   const fresh = !!opts.fresh;
+  // `persist: false`: o resultado nunca é gravado no navegador (dados pessoais).
+  const persist = opts.persist !== false;
   const initialCached = fresh ? undefined : getStoredCache<T>(key);
   const [data, setDataState] = useState<T | null>(() => (initialCached !== undefined ? initialCached : null));
   const [error, setError] = useState<string | null>(null);
@@ -128,7 +139,7 @@ export function useLive<T>(fetcher: () => Promise<T>, deps: unknown[], tables: s
     try {
       const result = await fetchRef.current();
       if (k !== keyRef.current) return; // parâmetros mudaram enquanto buscava
-      setStoredCache(k, result);
+      if (persist) setStoredCache(k, result);
       setDataState(result);
       setError(null);
     } catch (e) {
@@ -141,7 +152,7 @@ export function useLive<T>(fetcher: () => Promise<T>, deps: unknown[], tables: s
   const setData: typeof setDataState = useCallback((v) => {
     setDataState((prev) => {
       const next = typeof v === "function" ? (v as (p: T | null) => T | null)(prev) : v;
-      if (next !== null && next !== undefined) {
+      if (persist && next !== null && next !== undefined) {
         setStoredCache(keyRef.current, next);
       }
       return next;

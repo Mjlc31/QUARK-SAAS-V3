@@ -65,7 +65,7 @@ const PAINEIS: Painel[] = [
   { nome: "CRM: painel do lead", rota: "/crm", abrir: abrirLead, fechar: (p) => botao(p, "Fechar"), principal: (p) => botao(p, "Orçamento solar") },
   {
     nome: "CRM: motivo da perda", rota: "/crm",
-    abrir: async (p) => { await abrirLead(p); await botao(p, "Perdido").click(); await botao(p, /preço/i).first().click(); },
+    abrir: async (p) => { await abrirLead(p); await p.locator("aside select:visible").first().selectOption("Perdido"); await botao(p, /preço/i).first().click(); },
     fechar: (p) => botao(p, "Cancelar"), principal: (p) => botao(p, "Confirmar perda"),
   },
   { nome: "CRM: ações em lote", rota: "/crm", abrir: (p) => p.getByTitle("Selecionar todos da coluna").first().click(), fechar: (p) => p.getByTitle("Desmarcar todos"), principal: (p) => botao(p, "Excluir selecionados") },
