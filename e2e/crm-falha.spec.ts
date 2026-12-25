@@ -218,3 +218,28 @@ test("ganhar com telefone de cliente de outra venda: o cadastro não muda de don
   await painel.getByRole("button", { name: "Ganho", exact: true }).click();
   expect((await gravou).method()).toBe("POST"); // PATCH = tirou o cadastro da outra venda
 });
+
+test("ganhar negócio de quem já é cliente: a tela só completa o cadastro, não apaga CPF, e-mail nem nascimento", async ({ page }) => {
+  const db = await abrirCrm(page);
+  db.row.address = "Rua Exemplo, 1";
+  const cadastro = { id: "33333333-3333-4333-8333-333333333333", opportunity_id: ID, name: "Cliente Exemplo da Silva", cpf: "00000000191", email: "cliente@exemplo.com", birth_date: "1980-01-01", notes: "obra antiga", address: null, is_active: true };
+  await page.route(/\/rest\/v1\/client_portal_users/, (route) => json(route, 200, [cadastro]));
+  await page.reload();
+  const painel = await abrirPainel(page);
+  const gravou = page.waitForRequest((r) => r.method() === "PATCH" && r.url().includes("/rest/v1/client_portal_users"));
+  await painel.getByRole("button", { name: "Ganho", exact: true }).click();
+  const enviado = (await gravou).postDataJSON();
+  expect(enviado.address).toBe("Rua Exemplo, 1");
+  for (const campo of ["name", "cpf", "email", "birth_date", "notes"]) expect(enviado).not.toHaveProperty(campo);
+});
+
+test("venda sem cadastro próprio não cria cliente fantasma no navegador", async ({ page }) => {
+  await abrirCrm(page);
+  await page.route(/\/rest\/v1\/client_portal_users/, (route) =>
+    route.request().method() === "POST" ? json(route, 409, { code: "23505", message: "duplicate key" }) : json(route, 200, []));
+  const painel = await abrirPainel(page);
+  const nota = page.waitForRequest((r) => r.method() === "POST" && r.url().includes("/rest/v1/agent_notes")); // último passo do ganho
+  await painel.getByRole("button", { name: "Ganho", exact: true }).click();
+  await nota;
+  expect(await page.evaluate(() => localStorage.getItem("quark_clients_cache") ?? "")).not.toContain("Cliente Exemplo");
+});
