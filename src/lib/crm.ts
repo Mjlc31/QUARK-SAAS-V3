@@ -151,7 +151,8 @@ export async function convertToClient(o: Opportunity) {
         if (ex && ex.length > 0) existingId = ex[0].id;
       }
       if (!existingId && cleanPhone) {
-        const { data: exPhone } = await supabase.from('client_portal_users').select('id').eq('phone', cleanPhone).is('deleted_at', null).limit(1);
+        // Só cadastro livre: o de outra venda não pode mudar de dono
+        const { data: exPhone } = await supabase.from('client_portal_users').select('id').eq('phone', cleanPhone).is('opportunity_id', null).is('deleted_at', null).limit(1);
         if (exPhone && exPhone.length > 0) existingId = exPhone[0].id;
       }
 
