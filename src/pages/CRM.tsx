@@ -109,7 +109,9 @@ const CRM: React.FC = () => {
   const [viewMode, setViewMode] = useState<"board" | "list">("board");
   const [isFormOpen, setIsFormOpen] = useState(false);
   // Outras abas (ex.: Faturas do site) abrem uma oportunidade direto, via state do router (fora da URL).
-  const openId = (useLocation().state as { openId?: string } | null)?.openId ?? null;
+  const location = useLocation();
+  // `?negocio=<id>`: link do aviso de lead por e-mail.
+  const openId = (location.state as { openId?: string } | null)?.openId ?? new URLSearchParams(location.search).get("negocio");
   const [selectedId, setSelectedId] = useState<string | null>(openId);
   const [draggedOpp, setDraggedOpp] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState<string | null>(null);
