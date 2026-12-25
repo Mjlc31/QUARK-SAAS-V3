@@ -145,25 +145,23 @@ export async function convertToClient(o: Opportunity) {
     // 1. Tenta persistência direta no Supabase Cloud (garante idempotência e atualização)
     let createdClient: any = null;
     try {
-      let existingId: string | null = null;
-      if (validOppId) {
-        const { data: ex } = await supabase.from('client_portal_users').select('id').eq('opportunity_id', validOppId).is('deleted_at', null).limit(1);
-        if (ex && ex.length > 0) existingId = ex[0].id;
-      }
-      if (!existingId && cleanPhone) {
-        // Só cadastro livre: o de outra venda não pode mudar de dono
-        const { data: exPhone } = await supabase.from('client_portal_users').select('id').eq('phone', cleanPhone).is('opportunity_id', null).is('deleted_at', null).limit(1);
-        if (exPhone && exPhone.length > 0) existingId = exPhone[0].id;
-      }
+      // Quem escolhe o cadastro é o banco (handle_opportunity_won). A tela só completa o que estiver vazio nele:
+      // o negócio costuma ter menos dados que o cliente, e CPF/e-mail são o acesso dele ao portal.
+      const { data: achados } = validOppId
+        ? await supabase.from('client_portal_users').select('*').eq('opportunity_id', validOppId).is('deleted_at', null).limit(1)
+        : { data: null };
+      const atual: Record<string, any> | undefined = achados?.[0];
 
-      if (existingId) {
+      if (atual) {
+        createdClient = atual;
+        const faltam = Object.fromEntries(Object.entries(clientPayload).filter(([k, v]) => v && !atual[k] && k !== 'cpf' && k !== 'email'));
         const { data: client, error } = await supabase
           .from("client_portal_users")
           .update({
-            ...clientPayload,
+            ...faltam,
             updated_at: new Date().toISOString()
           })
-          .eq('id', existingId)
+          .eq('id', atual.id)
           .select();
         if (!error && client && client.length > 0) createdClient = client[0];
       } else {
@@ -202,7 +200,8 @@ export async function convertToClient(o: Opportunity) {
       ...createdClient
     };
 
-    try {
+    // Venda sem cadastro próprio (cliente que comprou de novo) não vira cliente fantasma no navegador
+    if (createdClient) try {
       const cachedRaw = localStorage.getItem('quark_clients_cache');
       let cachedList = cachedRaw ? JSON.parse(cachedRaw) : [];
       if (!Array.isArray(cachedList)) cachedList = [];

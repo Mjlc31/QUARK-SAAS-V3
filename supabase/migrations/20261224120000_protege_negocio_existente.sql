@@ -4,7 +4,8 @@
 BEGIN;
 
 -- Cliente que um negócio ganho pode aproveitar: no máximo um, por CPF, depois e-mail, depois telefone.
--- Fora: apagado, já dono de outra venda ganha, ou com CPF diferente (telefone de família). Nome não conta.
+-- Fora: apagado, já dono de outra venda ganha, ou com CPF diferente. Nome não conta.
+-- Telefone só vale para cadastro sem CPF: o número pode ser da família, e cadastro com CPF tem acesso ao portal.
 CREATE OR REPLACE FUNCTION public.pick_client_for_opportunity(p_opp public.opportunities)
  RETURNS uuid
  LANGUAGE sql
@@ -20,7 +21,7 @@ AS $function$
       WHEN length(o.cpf) >= 11 AND regexp_replace(c.cpf, '[^0-9]', '', 'g') = o.cpf THEN 1
       WHEN regexp_replace(c.cpf, '[^0-9]', '', 'g') <> o.cpf THEN NULL
       WHEN o.email <> '' AND lower(trim(c.email)) = o.email THEN 2
-      WHEN length(o.phone) >= 8 AND public.clean_phone_br(c.phone) = o.phone THEN 3
+      WHEN c.cpf IS NULL AND length(o.phone) >= 8 AND public.clean_phone_br(c.phone) = o.phone THEN 3
     END AS prioridade) m
   WHERE c.deleted_at IS NULL
     AND m.prioridade IS NOT NULL
@@ -134,6 +135,10 @@ BEGIN
     v_status := CASE WHEN v_existing.status = 'Perdido' THEN 'Lead' ELSE COALESCE(v_existing.status, v_status) END;
     v_amount := CASE WHEN v_existing.amount > 0 THEN v_existing.amount ELSE v_amount END;
     v_system_power := CASE WHEN v_existing.system_power > 0 THEN v_existing.system_power ELSE v_system_power END;
+    -- O formulário já abre com cidade, temperatura e serviço preenchidos: não foi escolha de quem cadastrou
+    v_city := COALESCE(NULLIF(trim(v_existing.city), ''), v_city);
+    v_temperature := COALESCE(NULLIF(trim(v_existing.temperature), ''), v_temperature);
+    v_segment := COALESCE(NULLIF(trim(v_existing.segment), ''), v_segment);
     v_cpf_cnpj := COALESCE(NULLIF(trim(v_existing.cpf_cnpj), ''), v_cpf_cnpj);
     v_email := COALESCE(NULLIF(trim(v_existing.email), ''), v_email);
     v_notes := CASE WHEN strpos(COALESCE(v_existing.notes, ''), v_notes) = 0
