@@ -6,6 +6,9 @@ CREATE TABLE teste.resultado (n serial, cenario text, erro text);
 -- Cada cenário começa vazio e não derruba os outros. gatilho = trg_opportunity_convert_client (desligado em produção).
 CREATE OR REPLACE FUNCTION teste.cenario(nome text, corpo text, gatilho boolean DEFAULT false) RETURNS void LANGUAGE plpgsql AS $f$
 BEGIN
+  IF EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'supabase_migrations') THEN
+    RAISE EXCEPTION 'Isto parece um banco Supabase de verdade: este teste esvazia o CRM.';
+  END IF;
   TRUNCATE public.opportunities, public.client_portal_users, public.proposals, public.financial_transactions,
            public.prolabore_settlements, public.project_tracking;
   EXECUTE format('ALTER TABLE public.opportunities %s TRIGGER trg_opportunity_convert_client', CASE WHEN gatilho THEN 'ENABLE' ELSE 'DISABLE' END);
@@ -64,6 +67,15 @@ BEGIN
   UPDATE public.opportunities SET amount = 0 WHERE id = v;
   PERFORM teste.formulario('{"amount":300}');
   ASSERT (SELECT amount FROM public.opportunities WHERE id = v) = 300, 'não aproveitou o valor informado';
+END $t$);
+
+SELECT teste.cenario('o que o formulário já traz preenchido não troca o que existia', $t$
+DECLARE v uuid := teste.negocio('Proposta', 'Fulano Teste da Silva', '82900000001', NULL, NULL); r public.opportunities;
+BEGIN
+  UPDATE public.opportunities SET segment = 'solar' WHERE id = v;
+  PERFORM teste.formulario('{"city":"Maceió"}');
+  SELECT * INTO r FROM public.opportunities WHERE id = v;
+  ASSERT r.city = 'Arapiraca' AND r.temperature = 'quente' AND r.segment = 'solar', concat_ws(' ', r.city, r.temperature, r.segment);
 END $t$);
 
 SELECT teste.cenario('mesmo telefone, outro nome, sobre Perdido', $t$
@@ -148,8 +160,10 @@ END $t$),
 (6, 'telefone igual com CPF diferente, ou só nome igual, é outra pessoa', $t$
 DECLARE v uuid := teste.negocio('Proposta', 'Fulano', '82900000001', NULL, '00000000191');
   parente uuid := teste.cliente('Parente', '82900000001', NULL, '00000000272'); xara uuid := teste.cliente('Fulano', NULL, NULL, NULL);
+  sem_cpf uuid := teste.negocio('Proposta', 'Beltrana', '82900000003', NULL, NULL); mae uuid := teste.cliente('Mãe', '(82) 90000-0003', 'mae@exemplo.test', '00000000353');
 BEGIN
-  UPDATE public.opportunities SET status = 'Ganho' WHERE id = v;
+  UPDATE public.opportunities SET status = 'Ganho' WHERE id IN (v, sem_cpf);
+  ASSERT (SELECT name FROM public.client_portal_users WHERE id = mae AND opportunity_id IS NULL) = 'Mãe', 'negócio sem CPF tomou o cadastro com CPF do mesmo telefone';
   ASSERT (SELECT count(*) FROM public.client_portal_users WHERE id IN (parente, xara) AND opportunity_id IS NULL) = 2, 'pegou outra pessoa';
   ASSERT (SELECT cpf FROM public.client_portal_users WHERE opportunity_id = v) = '00000000191';
 END $t$),

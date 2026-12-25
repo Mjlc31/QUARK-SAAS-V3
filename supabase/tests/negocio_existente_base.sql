@@ -9,16 +9,17 @@
 -- Colunas, índices únicos, gatilhos e permissões copiados da produção em 24/12/2026 (só o que as funções usam).
 DO $$
 BEGIN
-  IF current_database() = 'postgres' AND EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'supabase_migrations') THEN
+  IF EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'supabase_migrations') THEN
     RAISE EXCEPTION 'Isto parece um banco Supabase de verdade: este teste apaga o schema public.';
   END IF;
+  -- No mesmo bloco da trava: sem ON_ERROR_STOP, o psql seguiria para um DROP solto
+  DROP SCHEMA IF EXISTS public CASCADE;
+  DROP SCHEMA IF EXISTS auth CASCADE;
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN CREATE ROLE anon; END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN CREATE ROLE authenticated; END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') THEN CREATE ROLE service_role; END IF;
 END $$;
 SET client_min_messages = warning;
-DROP SCHEMA IF EXISTS public CASCADE;
-DROP SCHEMA IF EXISTS auth CASCADE;
 CREATE SCHEMA public;
 CREATE SCHEMA auth;
 CREATE SCHEMA IF NOT EXISTS extensions;
