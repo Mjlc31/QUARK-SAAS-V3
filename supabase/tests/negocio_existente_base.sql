@@ -1,11 +1,12 @@
 -- Teste de "negócio existente não é estragado". SÓ em Postgres descartável, nunca em produção:
 --   docker run -d --rm --name qneg -e POSTGRES_HOST_AUTH_METHOD=trust postgres:17
---   cd supabase; N=20261224120000_protege_negocio_existente
+--   cd supabase; N=20261224120000_protege_negocio_existente; M=20261225150000_mesmo_telefone_nao_mistura
 --   roda() { cat "$@" | docker exec -i qneg psql -U postgres -q -v ON_ERROR_STOP=1; }
--- Funções antigas (tem de FALHAR):
---   roda tests/negocio_existente_base.sql rollback/${N}_rollback.sql tests/negocio_existente_asserts.sql
--- Funções novas, migration rodada duas vezes (tem de PASSAR; a base recria tudo):
---   roda tests/negocio_existente_base.sql rollback/${N}_rollback.sql migrations/$N.sql migrations/$N.sql tests/negocio_existente_asserts.sql
+--   B="tests/negocio_existente_base.sql rollback/${N}_rollback.sql migrations/$N.sql"
+-- Sem o complemento (os cenários dele têm de FALHAR):
+--   roda $B tests/negocio_existente_asserts.sql
+-- Com o complemento rodado duas vezes (tem de PASSAR; a base recria tudo):
+--   roda $B migrations/$M.sql migrations/$M.sql tests/negocio_existente_asserts.sql
 -- Colunas, índices únicos, gatilhos e permissões copiados da produção em 24/12/2026 (só o que as funções usam).
 DO $$
 BEGIN
@@ -51,7 +52,7 @@ CREATE TABLE public.opportunities (
 CREATE TABLE public.client_portal_users (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(), name text NOT NULL, email text UNIQUE, phone text,
   cpf text CONSTRAINT uq_client_portal_cpf UNIQUE, birth_date date, is_active boolean DEFAULT true,
-  created_at timestamptz DEFAULT now(), user_id uuid, deleted_at timestamptz,
+  created_at timestamptz DEFAULT now(), user_id uuid, deleted_at timestamptz, auth_user_id uuid,
   opportunity_id uuid CONSTRAINT uq_client_portal_opportunity_id UNIQUE REFERENCES public.opportunities(id) ON DELETE SET NULL,
   city text, state text, system_size_kw numeric, notes text, contract_value numeric, system_cost numeric, updated_at timestamptz DEFAULT now());
 CREATE UNIQUE INDEX client_portal_users_cpf_unique_idx ON public.client_portal_users (regexp_replace(cpf, '[^0-9]', '', 'g')) WHERE cpf IS NOT NULL;
