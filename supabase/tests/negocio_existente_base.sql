@@ -51,7 +51,7 @@ CREATE TABLE public.opportunities (
 CREATE TABLE public.client_portal_users (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(), name text NOT NULL, email text UNIQUE, phone text,
   cpf text CONSTRAINT uq_client_portal_cpf UNIQUE, birth_date date, is_active boolean DEFAULT true,
-  created_at timestamptz DEFAULT now(), user_id uuid, deleted_at timestamptz,
+  created_at timestamptz DEFAULT now(), user_id uuid, deleted_at timestamptz, auth_user_id uuid,
   opportunity_id uuid CONSTRAINT uq_client_portal_opportunity_id UNIQUE REFERENCES public.opportunities(id) ON DELETE SET NULL,
   city text, state text, system_size_kw numeric, notes text, contract_value numeric, system_cost numeric, updated_at timestamptz DEFAULT now());
 CREATE UNIQUE INDEX client_portal_users_cpf_unique_idx ON public.client_portal_users (regexp_replace(cpf, '[^0-9]', '', 'g')) WHERE cpf IS NOT NULL;

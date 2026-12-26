@@ -69,6 +69,24 @@ BEGIN
   ASSERT (SELECT amount FROM public.opportunities WHERE id = v) = 300, 'não aproveitou o valor informado';
 END $t$);
 
+SELECT teste.cenario('mesmo telefone sobre Ganho sem CPF nem e-mail: não recebe os dados de quem tem o mesmo número', $t$
+DECLARE v uuid := teste.negocio('Ganho', 'Fulano Teste da Silva', '82900000001', NULL, NULL); antes jsonb; r public.opportunities;
+BEGIN
+  SELECT jsonb_build_array(c.name, c.cpf, c.email, c.opportunity_id) INTO antes FROM public.client_portal_users c;
+  PERFORM teste.formulario('{"email":"parente@exemplo.test","cpf_cnpj":"00000000272","address":"Rua do Parente, 2"}');
+  SELECT * INTO r FROM public.opportunities WHERE id = v;
+  ASSERT r.cpf_cnpj IS NULL AND r.email IS NULL AND r.address IS NULL, concat_ws(' ', r.cpf_cnpj, r.email, r.address);
+  ASSERT (SELECT jsonb_build_array(c.name, c.cpf, c.email, c.opportunity_id) = antes FROM public.client_portal_users c), 'cadastro do cliente mudou';
+END $t$);
+
+SELECT teste.cenario('mesmo telefone não troca o endereço que já existia', $t$
+DECLARE v uuid := teste.negocio('Proposta', 'Fulano Teste da Silva', '82900000001', NULL, NULL);
+BEGIN
+  UPDATE public.opportunities SET address = 'Rua A, 1' WHERE id = v;
+  PERFORM teste.formulario('{"address":"Rua B, 2"}');
+  ASSERT (SELECT address FROM public.opportunities WHERE id = v) = 'Rua A, 1';
+END $t$);
+
 SELECT teste.cenario('o que o formulário já traz preenchido não troca o que existia', $t$
 DECLARE v uuid := teste.negocio('Proposta', 'Fulano Teste da Silva', '82900000001', NULL, NULL); r public.opportunities;
 BEGIN
@@ -166,6 +184,15 @@ BEGIN
   ASSERT (SELECT name FROM public.client_portal_users WHERE id = mae AND opportunity_id IS NULL) = 'Mãe', 'negócio sem CPF tomou o cadastro com CPF do mesmo telefone';
   ASSERT (SELECT count(*) FROM public.client_portal_users WHERE id IN (parente, xara) AND opportunity_id IS NULL) = 2, 'pegou outra pessoa';
   ASSERT (SELECT cpf FROM public.client_portal_users WHERE opportunity_id = v) = '00000000191';
+END $t$),
+
+(11, 'cadastro com login e sem CPF não é tomado só pelo telefone', $t$
+DECLARE v uuid := teste.negocio('Proposta', 'Outra Pessoa', '82900000001', NULL, '00000000272'); c uuid := teste.cliente('Fulano', '82900000001', NULL, NULL);
+BEGIN
+  UPDATE public.client_portal_users SET auth_user_id = gen_random_uuid() WHERE id = c;
+  UPDATE public.opportunities SET status = 'Ganho' WHERE id = v;
+  ASSERT (SELECT name = 'Fulano' AND cpf IS NULL AND opportunity_id IS NULL FROM public.client_portal_users WHERE id = c), 'cadastro com login foi tomado';
+  ASSERT (SELECT count(*) FROM public.client_portal_users WHERE opportunity_id = v) = 1;
 END $t$),
 
 (7, 'cliente apagado não é usado nem impede a venda', $t$
