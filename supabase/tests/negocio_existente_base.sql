@@ -1,11 +1,12 @@
 -- Teste de "negócio existente não é estragado". SÓ em Postgres descartável, nunca em produção:
 --   docker run -d --rm --name qneg -e POSTGRES_HOST_AUTH_METHOD=trust postgres:17
---   cd supabase; N=20261224120000_protege_negocio_existente
+--   cd supabase; N=20261224120000_protege_negocio_existente; M=20261225150000_mesmo_telefone_nao_mistura
 --   roda() { cat "$@" | docker exec -i qneg psql -U postgres -q -v ON_ERROR_STOP=1; }
--- Funções antigas (tem de FALHAR):
---   roda tests/negocio_existente_base.sql rollback/${N}_rollback.sql tests/negocio_existente_asserts.sql
--- Funções novas, migration rodada duas vezes (tem de PASSAR; a base recria tudo):
---   roda tests/negocio_existente_base.sql rollback/${N}_rollback.sql migrations/$N.sql migrations/$N.sql tests/negocio_existente_asserts.sql
+--   B="tests/negocio_existente_base.sql rollback/${N}_rollback.sql migrations/$N.sql"
+-- Sem o complemento (os cenários dele têm de FALHAR):
+--   roda $B tests/negocio_existente_asserts.sql
+-- Com o complemento rodado duas vezes (tem de PASSAR; a base recria tudo):
+--   roda $B migrations/$M.sql migrations/$M.sql tests/negocio_existente_asserts.sql
 -- Colunas, índices únicos, gatilhos e permissões copiados da produção em 24/12/2026 (só o que as funções usam).
 DO $$
 BEGIN
