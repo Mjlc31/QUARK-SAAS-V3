@@ -5,16 +5,16 @@ const { montarCampos } = require('../lib/contrato');
 
 // Formato real de uma proposta aceita no Supabase (dados fictícios)
 const proposta = {
-  id: '4420708c-5c89-418a-89cd-09f899371db8', status: 'aceita', client_name: 'Gabriel Conde', cpf_cnpj: null, address: null,
+  id: '4420708c-5c89-418a-89cd-09f899371db8', status: 'aceita', client_name: 'Cliente Exemplo', cpf_cnpj: null, address: null,
   city: 'Maceió', state: null, final_price: '14859.28', power_kwp: '5.5', phone: '(82) 99999-0000',
   opportunity_id: '7b464af5-3c68-4db2-850d-0129c656b4a3',
-  data: { lead: { name: 'Gabriel Conde', city: 'Maceió' } },
+  data: { lead: { name: 'Cliente Exemplo', city: 'Maceió' } },
   inputs: { moduleQty: 10, modulePowerW: 550, inverterQty: 1, inverterBrand: 'Growatt', inverterPowerKw: 5, structureType: 'Telhado cerâmico' },
 };
 
 test('mapeia proposta + oportunidade sem redigitar', () => {
   const d = mapearPropostaParaContrato(proposta, { oportunidade: { cpf_cnpj: '111.444.777-35', address: 'Rua A, 10' }, hoje: '2026-11-13' });
-  assert.equal(d.cliente.nome, 'Gabriel Conde');
+  assert.equal(d.cliente.nome, 'Cliente Exemplo');
   assert.equal(d.cliente.documento, '111.444.777-35');
   assert.equal(d.cliente.endereco.logradouro, 'Rua A, 10');
   assert.equal(d.cliente.endereco.cidade, 'Maceió');

@@ -8,8 +8,8 @@ test.describe("Propostas - Fluxo de Salvamento e Verificação E2E", () => {
         "quark_offline_user",
         JSON.stringify({
           id: "7dacc88f-9ebd-4710-a1be-0647841db24a",
-          email: "arthurmoraesp12@gmail.com",
-          name: "Arthur Moraes",
+          email: "admin@exemplo.com",
+          name: "Vendedor Exemplo",
           role: "Admin",
           avatarInitials: "AM",
         })
