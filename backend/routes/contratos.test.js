@@ -6,7 +6,7 @@ import { createApp } from '../../api/contratos.js';
 import { fakeDb } from '../contratos/test/fake-supabase.mjs';
 
 const require = createRequire(import.meta.url);
-const yulia = require('../contratos/exemplos/yulia.json');
+const exemplo = require('../contratos/exemplos/cliente-exemplo.json');
 
 const PROPOSTA = { id: 'p1', status: 'aceita', final_price: 33867, client_name: 'Cliente Exemplo da Silva', deleted_at: null, opportunity_id: null, lead_id: 'x', phone: '82999990000', inputs: { moduleQty: 23, modulePowerW: 710, inverterQty: 1, inverterBrand: 'SolPlanet', inverterPowerKw: 15 } };
 
@@ -44,7 +44,7 @@ test('proposta não aprovada (cliente em qualquer fase) gera com aviso; inexiste
     const pre = await call('GET', '/p1/preview-dados');
     assert.equal(pre.status, 200);
     assert.ok(pre.body.avisos.some((a) => /não aprovada/.test(a)));
-    const g = await call('POST', '/p1/gerar', { dados: yulia });
+    const g = await call('POST', '/p1/gerar', { dados: exemplo });
     assert.equal(g.status, 201);
     assert.ok(g.body.avisos.some((a) => /não aprovada/.test(a)));
     assert.equal((await call('GET', '/zz/preview-dados')).status, 404);
@@ -52,10 +52,10 @@ test('proposta não aprovada (cliente em qualquer fase) gera com aviso; inexiste
 
 test('dados inválidos → 422 legível e nada é gravado', () =>
   withApp({ proposals: [PROPOSTA] }, async (call, fake) => {
-    const r = await call('POST', '/p1/gerar', { dados: { ...yulia, cliente: { ...yulia.cliente, documento: '111.111.111-11' } } });
+    const r = await call('POST', '/p1/gerar', { dados: { ...exemplo, cliente: { ...exemplo.cliente, documento: '111.111.111-11' } } });
     assert.equal(r.status, 422);
     assert.match(r.body.error, /CPF inválido/);
-    const soma = await call('POST', '/p1/gerar', { dados: { ...yulia, valor_total: 40000 } });
+    const soma = await call('POST', '/p1/gerar', { dados: { ...exemplo, valor_total: 40000 } });
     assert.equal(soma.status, 422);
     assert.match(soma.body.error, /Pagamentos somam/);
     assert.equal((fake.tables.generated_contracts || []).length, 0);
@@ -64,22 +64,22 @@ test('dados inválidos → 422 legível e nada é gravado', () =>
 
 test('prévia devolve a cláusula 3.1', () =>
   withApp({ proposals: [PROPOSTA] }, async (call) => {
-    const r = await call('POST', '/p1/previa', { dados: yulia });
+    const r = await call('POST', '/p1/previa', { dados: exemplo });
     assert.equal(r.status, 200);
     assert.match(r.body.campos.condicao_pagamento, /18 parcelas com juros; e o valor de R\$ 10\.000,00/);
   }));
 
 test('gerar cria versões novas, salva DOCX/PDF e download devolve URL assinada', () =>
   withApp({ proposals: [PROPOSTA] }, async (call, fake) => {
-    const v1 = await call('POST', '/p1/gerar', { dados: yulia });
+    const v1 = await call('POST', '/p1/gerar', { dados: exemplo });
     assert.equal(v1.status, 201);
     assert.equal(v1.body.contrato.version, 1);
     assert.equal(v1.body.contrato.status, 'gerado');
     assert.equal(v1.body.contrato.docx_path, 'p1/v1/contrato.docx');
     assert.equal(v1.body.contrato.pdf_path, 'p1/v1/contrato.pdf');
-    assert.deepEqual(fake.tables.generated_contracts[0].input_snapshot, yulia);
+    assert.deepEqual(fake.tables.generated_contracts[0].input_snapshot, exemplo);
 
-    const v2 = await call('POST', '/p1/gerar', { dados: yulia });
+    const v2 = await call('POST', '/p1/gerar', { dados: exemplo });
     assert.equal(v2.body.contrato.version, 2);
     assert.ok(fake.files.has('contratos/p1/v1/contrato.docx') && fake.files.has('contratos/p1/v2/contrato.docx'));
 
@@ -92,7 +92,7 @@ test('gerar cria versões novas, salva DOCX/PDF e download devolve URL assinada'
 
 test('sem conversor de PDF: gera só DOCX com aviso; download pdf → 404', () =>
   withApp({ proposals: [PROPOSTA] }, async (call) => {
-    const r = await call('POST', '/p1/gerar', { dados: { ...yulia, valor_total: 33867 } });
+    const r = await call('POST', '/p1/gerar', { dados: { ...exemplo, valor_total: 33867 } });
     assert.equal(r.body.contrato.pdf_path, null);
     assert.ok(r.body.avisos.some((a) => /PDF não gerado/.test(a)));
     assert.equal((await call('GET', `/${r.body.contrato.id}/download?formato=pdf`)).status, 404);
@@ -100,7 +100,7 @@ test('sem conversor de PDF: gera só DOCX com aviso; download pdf → 404', () =
 
 test('enviar para assinatura cria documento + signatários e marca a versão', () =>
   withApp({ proposals: [PROPOSTA] }, async (call, fake) => {
-    const g = await call('POST', '/p1/gerar', { dados: yulia });
+    const g = await call('POST', '/p1/gerar', { dados: exemplo });
     const id = g.body.contrato.id;
     const r = await call('POST', `/${id}/enviar-assinatura`);
     assert.equal(r.status, 200);
@@ -120,7 +120,7 @@ test('enviar para assinatura cria documento + signatários e marca a versão', (
 
 test('blocos: texto da versão com numeração das listas e negrito, igual ao Word', () =>
   withApp({ proposals: [PROPOSTA] }, async (call) => {
-    const g = await call('POST', '/p1/gerar', { dados: yulia });
+    const g = await call('POST', '/p1/gerar', { dados: exemplo });
     const r = await call('GET', `/${g.body.contrato.id}/blocos`);
     assert.equal(r.status, 200);
     const { blocos } = r.body;

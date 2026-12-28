@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Uso: node gerar-contrato.js exemplos/yulia.json [--pdf]
+// Uso: node gerar-contrato.js exemplos/cliente-exemplo.json [--pdf]
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');

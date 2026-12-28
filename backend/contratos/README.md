@@ -5,7 +5,7 @@ Mantém 100% da formatação do modelo original (timbrado, fontes, numeração, 
 
 ```bash
 npm install
-node gerar-contrato.js exemplos/yulia.json           # gera .docx em saida/
+node gerar-contrato.js exemplos/cliente-exemplo.json           # gera .docx em saida/
 node gerar-contrato.js exemplos/*.json --pdf         # lote + PDF (requer LibreOffice)
 ```
 
