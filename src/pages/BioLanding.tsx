@@ -4,7 +4,7 @@ import { ArrowLeft, ArrowRight, BadgeCheck, Check, ChevronRight, ClipboardList, 
 import { cx } from "@/components/ui";
 import { SERVICES, type ServiceDef, type ServiceId } from "@/lib/services";
 import { whatsappUrl } from "@/lib/format";
-import { Chip, Logo, PublicBackdrop, PublicInput, maskPhone, phoneValid, submitPublicLead, trackConversion, usePublicCompany } from "@/components/public/shared";
+import { Chip, Logo, PublicBackdrop, PublicInput, SendError, maskPhone, phoneValid, submitPublicLead, trackConversion, usePublicCompany } from "@/components/public/shared";
 import { TrackingScripts } from "@/components/capture/tracking";
 
 /** Pergunta rápida específica de cada serviço (1 toque) — qualifica o lead sem cansar. */
@@ -270,7 +270,7 @@ export default function BioLanding() {
               <PublicInput label="WhatsApp" type="tel" inputMode="tel" autoComplete="tel" value={form.phone} onChange={(e) => setForm({ ...form, phone: maskPhone(e.target.value) })} placeholder="(82) 99999-9999" error={phoneError} />
               <PublicInput label="Cidade" autoComplete="address-level2" value={form.city} onChange={(e) => setForm({ ...form, city: e.target.value })} />
               <input tabIndex={-1} autoComplete="off" aria-hidden className="hidden" value={form.website} onChange={(e) => setForm({ ...form, website: e.target.value })} />
-              {error && <p className="rounded-xl bg-rose-500/10 px-4 py-3 text-sm text-rose-200 ring-1 ring-rose-500/30">{error}</p>}
+              {error && <SendError whatsapp={company.whatsapp} message={`Olá! Tenho interesse em ${service.label.toLowerCase()} e quero falar com um especialista.`}>{error}</SendError>}
               <PrimaryButton type="submit" disabled={sending} className="mt-2">
                 {sending ? <Loader2 className="h-5 w-5 animate-spin" /> : <>Quero meu atendimento <Sparkles className="h-4 w-4" /></>}
               </PrimaryButton>

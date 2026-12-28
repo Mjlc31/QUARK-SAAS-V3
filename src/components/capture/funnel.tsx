@@ -43,6 +43,8 @@ import { BUSINESSES, CLEANING, MANAGEMENT, POWERS, evCompare, maintenanceSim, st
 import { DEFAULT_CAPTURE, effectiveTariff, type CapturePrefs, type RoofKey } from "@/lib/defaults";
 import { supabase } from "@/lib/supabaseClient";
 import { whatsappUrl } from "@/lib/format";
+import { maskPhone, phoneValid } from "@/lib/phone";
+import { SendError } from "@/components/public/shared";
 import { brl, fmtNum } from "@/lib/pricing";
 import { quickEstimate } from "@/lib/quick-estimate";
 import type { Segment } from "@/lib/types";
@@ -185,6 +187,7 @@ export function CaptureFunnel({ company }: { company: PublicCompany }) {
   const [form, setForm] = useState({ name: "", phone: "", email: "", city: "", urgency: "" as Urgency | "", referred: "" as "" | "sim" | "nao", referrer: "", website: "" });
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
+  const [sendFailed, setSendFailed] = useState(false);
 
   const brand = company.company_name || "Quark Energia";
   const flow = FLOWS[segment ?? "solar"];
@@ -236,6 +239,8 @@ export function CaptureFunnel({ company }: { company: PublicCompany }) {
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setSendFailed(false);
+    if (!phoneValid(form.phone)) return setError("Confira o WhatsApp: informe o DDD e o número (10 ou 11 dígitos).");
     if (form.referred === "sim" && !form.referrer.trim()) return setError("Conte pra gente quem te indicou.");
     setSending(true);
     setError("");
@@ -286,7 +291,10 @@ export function CaptureFunnel({ company }: { company: PublicCompany }) {
       }
     });
     setSending(false);
-    if (!res || res.error) return setError("Não conseguimos enviar agora. Confira seus dados e tente novamente.");
+    if (!res || res.error) {
+      setSendFailed(true);
+      return setError("Não conseguimos enviar agora. Tente de novo ou chame no WhatsApp.");
+    }
     trackLead(segment, segment === "eletroposto" ? station.net + station.crossSell : segment === "save" ? ev.savingMonth : segment === "manutencao" ? maint.lossMonth : solar.monthlySavings);
     go("pronto");
   };
@@ -516,7 +524,7 @@ export function CaptureFunnel({ company }: { company: PublicCompany }) {
                 <SectionHeader>{segment === "eletroposto" ? "Receba o estudo de viabilidade" : segment === "manutencao" ? "Agende um diagnóstico" : "Receba o estudo completo"}</SectionHeader>
                 <Group className="mt-2">
                   <Field label="Nome" value={form.name} onChange={(v) => setForm({ ...form, name: v })} autoComplete="name" required placeholder="Seu nome" />
-                  <Field label="WhatsApp" type="tel" inputMode="tel" value={form.phone} onChange={(v) => setForm({ ...form, phone: v })} autoComplete="tel" required placeholder="(00) 00000-0000" />
+                  <Field label="WhatsApp" type="tel" inputMode="tel" value={form.phone} onChange={(v) => setForm({ ...form, phone: maskPhone(v) })} autoComplete="tel" required placeholder="(00) 00000-0000" />
                   <Field label="E-mail" type="email" value={form.email} onChange={(v) => setForm({ ...form, email: v })} autoComplete="email" required placeholder="voce@email.com" />
                   <Field label="Cidade" value={form.city} onChange={(v) => setForm({ ...form, city: v })} autoComplete="address-level2" placeholder="Opcional" last />
                 </Group>
@@ -540,7 +548,15 @@ export function CaptureFunnel({ company }: { company: PublicCompany }) {
                 )}
                 <input tabIndex={-1} autoComplete="off" className="hidden" value={form.website} onChange={(e) => setForm({ ...form, website: e.target.value })} aria-hidden />
 
-                {error && <p className="mt-4 px-4 text-[15px] text-[#FF3B30]">{error}</p>}
+                {error &&
+                  (sendFailed ? (
+                    // sem nome nem contato: o endereço do link pode ir para a medição de visitas
+                    <SendError whatsapp={company.whatsapp} message={`Olá! Fiz a simulação no site (${summary() || "quero saber mais"}) e quero falar com um especialista.`}>
+                      {error}
+                    </SendError>
+                  ) : (
+                    <p role="alert" className="mt-4 px-4 text-[15px] text-[#FF3B30]">{error}</p>
+                  ))}
                 <Primary type="submit" disabled={sending}>
                   {sending ? "Enviando…" : "Quero receber gratuitamente"}
                 </Primary>
