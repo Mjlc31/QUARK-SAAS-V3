@@ -11,10 +11,7 @@ import { supabase } from '../lib/supabaseClient';
 const localDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
 // Fallback se o diretório de perfis não carregar
-const TEAM_MEMBERS = [
-  { id: 'arthur', name: 'Arthur Duda', phone: '5582993236678', email: 'arthurmoraesp12@gmail.com' },
-  { id: 'anderson', name: 'Anderson Alves', phone: '5582991831476', email: 'ctt.andersonalves@gmail.com' }
-];
+const TEAM_MEMBERS: { id: string; name: string; phone: string; email: string }[] = [];
 
 const Tasks: React.FC = () => {
   const { tasks, toggleTask, addTask, deleteTask, isLoading, users = [] } = useApp();

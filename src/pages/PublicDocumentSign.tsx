@@ -69,7 +69,7 @@ export default function PublicDocumentSign() {
               email: "projetos@quarkenergia.com.br",
             },
             seller: {
-              name: "José Anderson da Silva Alves",
+              name: "Quark Energia",
               phone: "5582994241835",
               email: "projetos@quarkenergia.com.br",
             },

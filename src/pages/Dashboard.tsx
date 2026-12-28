@@ -489,7 +489,7 @@ const Dashboard: React.FC = () => {
 
       return {
         id: `act-${deal.id || idx}`,
-        user: 'Arthur Moraes',
+        user: 'Equipe Quark',
         action,
         target: `${deal.name} (${deal.value > 0 ? `R$ ${(deal.value/1000).toFixed(1)}k` : 'Solar'})`,
         time: timeFormatted

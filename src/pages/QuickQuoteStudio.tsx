@@ -184,7 +184,7 @@ const QuickQuoteStudio: React.FC = () => {
     validityDays,
     company: 'QUARK ENERGIA',
     seller: user?.name?.split(' ')[0] || 'Consultor Quark',
-    sellerPhone: (user as any)?.phone || '82 99610-4223',
+    sellerPhone: (user as any)?.phone || '',
     number: proposalNumber,
   };
 
@@ -201,7 +201,7 @@ const QuickQuoteStudio: React.FC = () => {
     validityDays,
     company: 'QUARK ENERGIA',
     seller: user?.name?.split(' ')[0] || 'Consultor Quark',
-    sellerPhone: (user as any)?.phone || '82 99610-4223',
+    sellerPhone: (user as any)?.phone || '',
     number: proposalNumber,
   };
 

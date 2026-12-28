@@ -87,67 +87,7 @@ export function mapClientUser(c: Record<string, any>): CrmLead {
   };
 }
 
-export const FALLBACK_LEADS: CrmLead[] = [
-  {
-    id: "lead_luanda_001",
-    name: "Dra. Luanda Vasconcelos",
-    phone: "(82) 98888-1122",
-    email: "luanda@clinicavasconcelos.med.br",
-    city: "Maceió",
-    state: "AL",
-    address: "Av. Álvaro Otacílio, 3400 - Ponta Verde",
-    document: "105.558.774-85",
-    status: "Cliente Ativo",
-    amount: 25000,
-    avg_bill: 980,
-    consumption_kwh: 890,
-    tariff: 1.10,
-    connection_type: "bi",
-    roof_type: "Telhado cerâmico",
-    segment: "comercial",
-    services: ["solar"],
-    isClient: true,
-  },
-  {
-    id: "lead_silva_001",
-    name: "Supermercado Silva",
-    phone: "(11) 99999-9999",
-    email: "contato@supermercadosilva.com.br",
-    city: "Maceió",
-    state: "AL",
-    address: "Rua do Comércio, 120",
-    document: "12.345.678/0001-90",
-    status: "Lead",
-    amount: 45000,
-    avg_bill: 1450,
-    consumption_kwh: 1200,
-    tariff: 1.10,
-    connection_type: "tri",
-    roof_type: "Telhado metálico",
-    segment: "comercial",
-    services: ["solar"],
-  },
-  {
-    id: "lead_haroldo_001",
-    name: "Haroldo Mendonça",
-    phone: "(82) 99123-4567",
-    email: "haroldo.mendonca@gmail.com",
-    city: "Arapiraca",
-    state: "AL",
-    address: "Rua São Francisco, 45",
-    document: "321.654.987-11",
-    status: "Cliente Ativo",
-    amount: 35000,
-    avg_bill: 1100,
-    consumption_kwh: 980,
-    tariff: 1.10,
-    connection_type: "tri",
-    roof_type: "Telhado cerâmico",
-    segment: "residencial",
-    services: ["solar"],
-    isClient: true,
-  },
-];
+export const FALLBACK_LEADS: CrmLead[] = [];
 
 export function saveQuickLead(lead: CrmLead) {
   try {

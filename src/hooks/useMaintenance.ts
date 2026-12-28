@@ -5,77 +5,7 @@ import type { MaintenanceService, MaintenanceStats } from '../types';
 const withTimeout = <T,>(p: Promise<T>, ms = 2500): Promise<T> =>
   Promise.race([p, new Promise<never>((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
 
-export const SAMPLE_MAINTENANCE_SERVICES: MaintenanceService[] = [
-  {
-    id: 'a0000000-0000-0000-0000-000000000001',
-    user_id: 'usr_admin',
-    client_id: 'cli_luanda_001',
-    client_name: 'Dra. Luanda Vasconcelos',
-    service_type: 'limpeza',
-    status: 'agendado',
-    scheduled_date: '2026-10-25',
-    price: 350,
-    cost: 110,
-    technician: 'Carlos Silva',
-    notes: 'Origem: Portal do Cliente - Limpeza periódica de 14 módulos Canadian Solar.',
-    before_photos: [],
-    after_photos: [],
-    created_at: '2026-10-18T10:00:00.000Z',
-    updated_at: '2026-10-18T10:00:00.000Z',
-  },
-  {
-    id: 'a0000000-0000-0000-0000-000000000002',
-    user_id: 'usr_admin',
-    client_id: 'cli_clinica_002',
-    client_name: 'Clínica Médica Santa Tereza',
-    service_type: 'manutencao',
-    status: 'pendente',
-    scheduled_date: '2026-10-28',
-    price: 450,
-    cost: 130,
-    technician: 'Anderson Alves',
-    notes: 'Resgate de Pontos Quark - Revisão das caixas CC/CA e reaperto de barramentos.',
-    before_photos: [],
-    after_photos: [],
-    created_at: '2026-10-19T14:20:00.000Z',
-    updated_at: '2026-10-19T14:20:00.000Z',
-  },
-  {
-    id: 'a0000000-0000-0000-0000-000000000003',
-    user_id: 'usr_admin',
-    client_id: 'cli_elitech_003',
-    client_name: 'Academia Elitech Fit',
-    service_type: 'inspecao',
-    status: 'em_campo',
-    scheduled_date: '2026-10-20',
-    price: 800,
-    cost: 250,
-    technician: 'Rodrigo Engenheiro',
-    notes: 'Origem: Portal - Inspeção termográfica por câmera FLIR para conformidade de seguro predial.',
-    before_photos: [],
-    after_photos: [],
-    created_at: '2026-10-15T09:00:00.000Z',
-    updated_at: '2026-10-20T08:30:00.000Z',
-  },
-  {
-    id: 'a0000000-0000-0000-0000-000000000004',
-    user_id: 'usr_admin',
-    client_id: 'cli_haroldo_004',
-    client_name: 'Haroldo Mendonça',
-    service_type: 'reparo',
-    status: 'concluido',
-    scheduled_date: '2026-10-10',
-    completed_date: '2026-10-10',
-    price: 650,
-    cost: 180,
-    technician: 'Carlos Silva',
-    notes: 'Troca de 2 conectores MC4 e calibração de string.',
-    before_photos: [],
-    after_photos: [],
-    created_at: '2026-10-08T11:00:00.000Z',
-    updated_at: '2026-10-10T16:00:00.000Z',
-  }
-];
+export const SAMPLE_MAINTENANCE_SERVICES: MaintenanceService[] = [];
 
 export function useMaintenance() {
   return useQuery({

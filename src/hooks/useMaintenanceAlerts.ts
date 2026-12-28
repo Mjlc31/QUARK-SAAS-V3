@@ -7,54 +7,7 @@ const withTimeout = <T,>(p: Promise<T>, ms = 2500): Promise<T> =>
 
 const STORAGE_KEY_ALERTS = 'quark_maintenance_alerts';
 
-export const SAMPLE_MAINTENANCE_ALERTS: MaintenanceAlert[] = [
-  {
-    id: 'alert-1',
-    intelligence_id: 'intel-1',
-    client_name: 'Dra. Luanda Vasconcelos',
-    alert_type: 'manutencao_preventiva',
-    message: 'Olá Dra. Luanda! Sua usina solar completa 6 meses de operação. Agende sua limpeza preventiva com água desmineralizada!',
-    scheduled_for: '2026-10-25T10:00:00Z',
-    channel: 'whatsapp',
-    status: 'pendente',
-    created_at: '2026-10-18T10:00:00Z',
-  },
-  {
-    id: 'alert-2',
-    intelligence_id: 'intel-2',
-    client_name: 'Clínica Médica Santa Tereza',
-    alert_type: 'inspecao',
-    message: 'Aviso Quark: Inspeção termográfica recomendada para o sistema de 14.6 kWp.',
-    scheduled_for: '2026-10-21T09:00:00Z',
-    sent_at: '2026-10-20T09:00:00Z',
-    channel: 'whatsapp',
-    status: 'enviado',
-    created_at: '2026-10-19T08:00:00Z',
-  },
-  {
-    id: 'alert-3',
-    intelligence_id: 'intel-3',
-    client_name: 'Academia Elitech Fit',
-    alert_type: 'limpeza',
-    message: 'Notamos atenuação na geração solar estimada. Recomendamos lavagem técnica das placas.',
-    scheduled_for: '2026-10-22T14:00:00Z',
-    sent_at: '2026-10-19T14:00:00Z',
-    channel: 'whatsapp',
-    status: 'respondido',
-    created_at: '2026-10-18T14:00:00Z',
-  },
-  {
-    id: 'alert-4',
-    intelligence_id: 'intel-4',
-    client_name: 'Posto Maceió & Conveniência',
-    alert_type: 'garantia',
-    message: 'Inspeção de garantia de 1 ano dos inversores fotovoltaicos.',
-    scheduled_for: '2026-10-28T11:00:00Z',
-    channel: 'whatsapp',
-    status: 'pendente',
-    created_at: '2026-10-19T11:00:00Z',
-  }
-];
+export const SAMPLE_MAINTENANCE_ALERTS: MaintenanceAlert[] = [];
 
 const getStoredAlerts = (): MaintenanceAlert[] => {
   try {

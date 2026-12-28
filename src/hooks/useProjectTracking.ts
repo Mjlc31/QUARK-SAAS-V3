@@ -138,44 +138,7 @@ export function buildClientTrackingPhases(
   });
 }
 
-export const SAMPLE_ACTIVE_TRACKINGS: any[] = [
-  {
-    id: 'trk_001',
-    project_id: 'prj_luanda',
-    client_id: 'cli_luanda_001',
-    phase: 'instalacao',
-    phase_label: 'Instalação & Montagem dos Painéis',
-    started_at: '2026-10-18T10:00:00.000Z',
-    is_current: true,
-    notes: 'Estruturas de fixação instaladas, subindo módulos hoje.',
-    client: {
-      id: 'cli_luanda_001',
-      name: 'Dra. Luanda Vasconcelos',
-      phone: '82998765432',
-      email: 'luanda.vasconcelos@email.com',
-      city: 'Maceió',
-      state: 'AL',
-    },
-  },
-  {
-    id: 'trk_002',
-    project_id: 'prj_arthur',
-    client_id: 'f87a8b42-d6c1-4b47-bce4-6338b2512345',
-    phase: 'instalacao',
-    phase_label: 'Instalação & Montagem dos Painéis',
-    started_at: '2026-10-19T08:00:00.000Z',
-    is_current: true,
-    notes: 'Equipe em campo realizando instalação dos 12 módulos Canadian Solar.',
-    client: {
-      id: 'f87a8b42-d6c1-4b47-bce4-6338b2512345',
-      name: 'Arthur Duda',
-      phone: '82994241835',
-      email: 'arthurmoraesp12@gmail.com',
-      city: 'Maceió',
-      state: 'AL',
-    },
-  },
-];
+export const SAMPLE_ACTIVE_TRACKINGS: any[] = [];
 
 export function useProjectTracking(projectId: string) {
   return useQuery({
