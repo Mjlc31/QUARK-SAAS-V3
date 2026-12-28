@@ -69,6 +69,16 @@ const PortalEcommerce: React.FC = () => {
   // Redemption Modal State
   const [selectedReward, setSelectedReward] = useState<QuarkReward | null>(null);
   const [redemptionNotes, setRedemptionNotes] = useState('');
+  const [requestId, setRequestId] = useState('');
+
+  const openRedemption = (reward: QuarkReward) => {
+    redeemMutation.reset();
+    setRequestId(crypto.randomUUID());
+    setSelectedReward(reward);
+  };
+  const closeRedemption = () => {
+    if (!redeemMutation.isPending) setSelectedReward(null);
+  };
 
   // Product Selection Modal
   const [selectedProduct, setSelectedProduct] = useState<any>(null);
@@ -163,6 +173,7 @@ const PortalEcommerce: React.FC = () => {
         reward_title: selectedReward.title,
         points_spent: selectedReward.points,
         notes: redemptionNotes.trim() || undefined,
+        request_id: requestId,
       });
 
       const redeemedTitle = selectedReward.title;
@@ -170,9 +181,8 @@ const PortalEcommerce: React.FC = () => {
       setRedemptionNotes('');
       setToastMessage(`✨ Benefício "${redeemedTitle}" resgatado com sucesso! Entraremos em contato para agendar o serviço.`);
       setTimeout(() => setToastMessage(null), 5000);
-    } catch (err: any) {
-      setToastMessage(`❌ Erro no resgate: ${err.message || 'Verifique seu saldo e tente novamente.'}`);
-      setTimeout(() => setToastMessage(null), 4000);
+    } catch {
+      // o aviso fica na própria janela (redeemMutation.error), que continua aberta
     }
   };
 
@@ -515,7 +525,7 @@ const PortalEcommerce: React.FC = () => {
                         </div>
 
                         <button
-                          onClick={() => setSelectedReward(reward)}
+                          onClick={() => openRedemption(reward)}
                           disabled={!canRedeem}
                           className={`w-full py-2.5 px-4 rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition-all ${
                             canRedeem
@@ -768,7 +778,7 @@ const PortalEcommerce: React.FC = () => {
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               className="absolute inset-0 bg-black/75 backdrop-blur-sm"
-              onClick={() => setSelectedReward(null)}
+              onClick={closeRedemption}
             />
             <motion.div
               initial={{ scale: 0.95, opacity: 0, y: 15 }}
@@ -781,7 +791,7 @@ const PortalEcommerce: React.FC = () => {
                   <Gift size={24} />
                 </div>
                 <button
-                  onClick={() => setSelectedReward(null)}
+                  onClick={closeRedemption}
                   className="text-zinc-500 hover:text-white p-1 rounded-lg hover:bg-white/5 transition-colors"
                 >
                   <X size={20} />
@@ -824,9 +834,23 @@ const PortalEcommerce: React.FC = () => {
                 />
               </div>
 
+              {redeemMutation.isError && (
+                <div role="alert" className="bg-red-500/10 border border-red-500/30 rounded-xl p-3 mb-4 text-xs text-red-200 leading-relaxed">
+                  <p>{redeemMutation.error.message}</p>
+                  <a
+                    href={`https://wa.me/5582994241835?text=${encodeURIComponent(`Olá equipe Quark! Não consegui resgatar o benefício "${selectedReward.title}" no portal.`)}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="mt-2 inline-flex items-center gap-1.5 font-bold text-emerald-300 underline"
+                  >
+                    <MessageCircle size={14} /> Falar no WhatsApp
+                  </a>
+                </div>
+              )}
+
               <div className="flex gap-3">
                 <button
-                  onClick={() => setSelectedReward(null)}
+                  onClick={closeRedemption}
                   disabled={redeemMutation.isPending}
                   className="flex-1 py-2.5 rounded-xl text-xs font-bold text-zinc-400 hover:text-white hover:bg-white/5 transition-colors"
                 >

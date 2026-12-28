@@ -157,16 +157,8 @@ export function useQuarkPoints(clientId?: string | null) {
         console.warn('[useQuarkPoints] Timeout/erro no Supabase, usando cache local:', err);
       }
 
-      // 3. Mescla com dados do cache local (offline-first)
-      let localBalance = 0;
+      // 3. Indicações guardadas no aparelho. Saldo, extrato e resgates só vêm do servidor ou do banco.
       try {
-        const cachedPoints = localStorage.getItem(`quark_client_points_${clientId}`);
-        if (cachedPoints !== null) {
-          localBalance = Number(cachedPoints);
-        } else if (clientUser?.quark_points !== undefined && clientUser?.quark_points !== null) {
-          localBalance = Number(clientUser.quark_points);
-        }
-
         const cachedRefs = localStorage.getItem(`quark_client_referrals_${clientId}`);
         if (cachedRefs) {
           const parsed = JSON.parse(cachedRefs);
@@ -177,32 +169,13 @@ export function useQuarkPoints(clientId?: string | null) {
           }
         }
 
-        const cachedTrans = localStorage.getItem(`quark_client_transactions_${clientId}`);
-        if (cachedTrans) {
-          const parsed = JSON.parse(cachedTrans);
-          if (Array.isArray(parsed)) {
-            parsed.forEach((t: any) => {
-              if (!transList.some(tr => tr.id === t.id)) transList.unshift(t);
-            });
-          }
-        }
-
-        const cachedRedemptions = localStorage.getItem(`quark_client_redemptions_${clientId}`);
-        if (cachedRedemptions) {
-          const parsed = JSON.parse(cachedRedemptions);
-          if (Array.isArray(parsed)) {
-            parsed.forEach((rd: any) => {
-              if (!redList.some(r => r.id === rd.id)) redList.unshift(rd);
-            });
-          }
-        }
       } catch (e) {}
 
       const actualClientId = clientUser?.id || clientId;
       const fallbackCode = clientUser?.referral_code || `QUARK-${String(actualClientId).replace(/[^a-zA-Z0-9]/g, '').slice(0, 6).toUpperCase()}`;
 
       return {
-        balance: localBalance,
+        balance: Number(clientUser?.quark_points ?? 0),
         referral_code: fallbackCode,
         referrals: refList,
         transactions: transList,
@@ -358,7 +331,11 @@ export interface RedeemPointsPayload {
   reward_title: string;
   points_spent: number;
   notes?: string;
+  /** Um por intenção de resgate: repetido no reenvio, novo a cada resgate. */
+  request_id: string;
 }
+
+const REDEEM_NOT_CONFIRMED = 'Não conseguimos confirmar seu resgate. Confira o extrato de pontos antes de pedir de novo.';
 
 /**
  * Hook para resgatar benefício usando pontos
@@ -370,122 +347,25 @@ export function useRedeemPoints(clientId?: string | null) {
     mutationFn: async (payload: RedeemPointsPayload) => {
       if (!clientId) throw new Error('Cliente não identificado para resgate');
 
-      // 1. Tenta HTTP backend
+      let response: Response;
       try {
-        const response = await fetch(`/api/portal/points/${clientId}/redeem`, {
+        response = await fetch(`/api/portal/points/${clientId}/redeem`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload),
+          signal: AbortSignal.timeout(15000),
         });
-
-        if (response.ok) {
-          const result = await response.json();
-          if (result.success) return result;
-          throw new Error(result.error || 'Erro ao resgatar pontos');
-        } else {
-          const errData = await response.json().catch(() => ({}));
-          throw new Error(errData.error || 'Falha ao processar resgate');
-        }
-      } catch (httpErr: any) {
-        if (httpErr.message && !httpErr.message.includes('fetch')) {
-          throw httpErr;
-        }
-        console.warn('[useRedeemPoints] Falha HTTP, tentando RPC Supabase:', httpErr);
+      } catch {
+        throw new Error(REDEEM_NOT_CONFIRMED);
       }
 
-      // 2. Fallback direto Supabase RPC com timeout
-      try {
-        const rpcRes: any = await withTimeout(
-          Promise.resolve(
-            supabase.rpc('redeem_quark_points', {
-              p_client_id: clientId,
-              p_reward_id: payload.reward_id,
-              p_reward_title: payload.reward_title,
-              p_points_spent: payload.points_spent,
-              p_notes: payload.notes || null,
-            })
-          ),
-          1200
-        );
-
-        if (!rpcRes?.error && rpcRes?.data) return rpcRes.data;
-      } catch (rpcErr) {
-        console.warn('[useRedeemPoints] RPC offline, aplicando dedução local:', rpcErr);
-      }
-
-      // 3. Fallback Local / Offline
-      const nowIso = new Date().toISOString();
-      const currentPtsRaw = localStorage.getItem(`quark_client_points_${clientId}`);
-      let currentPts = currentPtsRaw !== null ? Number(currentPtsRaw) : 1000;
-
-      if (currentPts < payload.points_spent) {
-        throw new Error(`Saldo insuficiente! Você possui ${currentPts} pontos e precisa de ${payload.points_spent} pontos.`);
-      }
-
-      const newBalance = currentPts - payload.points_spent;
-      localStorage.setItem(`quark_client_points_${clientId}`, String(newBalance));
-
-      // Registra transação de débito
-      const newTransaction: PointsTransaction = {
-        id: `txn_${Date.now()}`,
-        client_id: clientId,
-        type: 'debito',
-        points: payload.points_spent,
-        description: `Resgate: ${payload.reward_title}`,
-        created_at: nowIso,
-      };
-      try {
-        const cachedTx = localStorage.getItem(`quark_client_transactions_${clientId}`);
-        const txList = cachedTx ? JSON.parse(cachedTx) : [];
-        localStorage.setItem(`quark_client_transactions_${clientId}`, JSON.stringify([newTransaction, ...txList]));
-      } catch (e) {}
-
-      // Registra resgate
-      const newRedemption: PointsRedemption = {
-        id: `rdm_${Date.now()}`,
-        client_id: clientId,
-        reward_id: payload.reward_id,
-        reward_title: payload.reward_title,
-        points_spent: payload.points_spent,
-        status: 'solicitado',
-        notes: payload.notes || 'Resgate realizado no Portal do Cliente',
-        created_at: nowIso,
-      };
-      try {
-        const cachedRdm = localStorage.getItem(`quark_client_redemptions_${clientId}`);
-        const rdmList = cachedRdm ? JSON.parse(cachedRdm) : [];
-        localStorage.setItem(`quark_client_redemptions_${clientId}`, JSON.stringify([newRedemption, ...rdmList]));
-      } catch (e) {}
-
-      // Se for serviço técnico (limpeza ou manutenção), abre ordem de serviço técnica no /maintenance
-      if (payload.reward_id.includes('limpeza') || payload.reward_id.includes('manutencao') || payload.reward_id.includes('inspecao')) {
-        try {
-          const rawMaint = localStorage.getItem('quark_maintenance_services');
-          const maintList = rawMaint ? JSON.parse(rawMaint) : [];
-          maintList.unshift({
-            id: `srv_rdm_${Date.now()}`,
-            client_id: clientId,
-            client_name: 'Cliente Fidelidade Quark',
-            service_type: payload.reward_id.includes('limpeza') ? 'limpeza' : 'manutencao',
-            status: 'pendente',
-            price: 0,
-            cost: 0,
-            technician: 'Equipe Técnica Quark',
-            notes: `[Resgate Fidelidade Quark] ${payload.reward_title}. ${payload.notes || ''}`,
-            created_at: nowIso,
-            updated_at: nowIso,
-          });
-          localStorage.setItem('quark_maintenance_services', JSON.stringify(maintList));
-        } catch (e) {}
-      }
-
-      return {
-        success: true,
-        new_balance: newBalance,
-        redemption_id: newRedemption.id,
-      };
+      // Sucesso só com a confirmação do servidor
+      const result = await response.json().catch(() => null);
+      if (response.ok && result?.success === true) return result;
+      if (response.status < 500 && typeof result?.error === 'string') throw new Error(result.error);
+      throw new Error(REDEEM_NOT_CONFIRMED);
     },
-    onSuccess: () => {
+    onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ['portal-points', clientId] });
       queryClient.invalidateQueries({ queryKey: ['maintenance_services'] });
       queryClient.invalidateQueries({ queryKey: ['portal-client-services'] });
