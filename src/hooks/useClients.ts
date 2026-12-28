@@ -20,7 +20,8 @@ export const SAMPLE_CLIENTS: ClientData[] = [];
 /** Helper para extrair apenas dígitos */
 const onlyDigits = (str?: string | null): string => (typeof str === 'string' ? str.replace(/\D/g, '') : '');
 
-const KNOWN_MOCK_CLIENT_IDS = new Set(['cli_luanda_001', 'cli_clinica_002']);
+// ids de demonstração têm o formato cli_<palavra>_<3 dígitos>; os reais são cli_<timestamp>_<aleatório>
+const DEMO_CLIENT_ID = /^cli_[a-z]+_\d{3}$/;
 
 /** Mescla clientes remotos e em cache local sem jamais perder cadastros recentes */
 function mergeClientsList(remote: ClientData[], cached: ClientData[], includeDeleted: boolean): ClientData[] {
@@ -37,7 +38,7 @@ function mergeClientsList(remote: ClientData[], cached: ClientData[], includeDel
   for (const c of cached) {
     if (!c || !c.id) continue;
     // Ignora apenas mocks clássicos de demonstração
-    if (KNOWN_MOCK_CLIENT_IDS.has(c.id) || c.id.startsWith('sample_')) continue;
+    if (DEMO_CLIENT_ID.test(c.id) || c.id.startsWith('sample_')) continue;
 
     if (!map.has(c.id)) {
       // Verifica se há correspondência por CPF limpo ou email idêntico para não duplicar

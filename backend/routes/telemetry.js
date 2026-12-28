@@ -7,28 +7,7 @@ const router = express.Router();
 
 const MONTH_NAMES = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
 
-const FALLBACK_CLIENTS = {
-  'cli_luanda_001': {
-    id: 'cli_luanda_001',
-    name: 'Dra. Luanda Vasconcelos',
-    system_size_kw: 7.7,
-  },
-  'c1234567-89ab-cdef-0123-456789abcdef': {
-    id: 'c1234567-89ab-cdef-0123-456789abcdef',
-    name: 'Dra. Luanda Vasconcelos',
-    system_size_kw: 7.7,
-  },
-  'f87a8b42-d6c1-4b47-bce4-6338b2512345': {
-    id: 'f87a8b42-d6c1-4b47-bce4-6338b2512345',
-    name: 'Arthur Duda',
-    system_size_kw: 6.6,
-  },
-  'd9876543-21ba-fedc-ba98-76543210fedc': {
-    id: 'd9876543-21ba-fedc-ba98-76543210fedc',
-    name: 'Haroldo Mendonça',
-    system_size_kw: 10.5,
-  },
-};
+const FALLBACK_CLIENTS = {};
 
 /**
  * Resolve o cliente a partir do id ou auth_user_id.
