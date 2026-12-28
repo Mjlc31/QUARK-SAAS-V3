@@ -14,49 +14,8 @@ export const OFFICIAL_REWARDS = [
   { id: 'kit_quark', title: 'Kit Exclusivo Quark Energia', points: 250, icon: 'Gift', desc: 'Garrafa térmica inox personalizada + Boné oficial Quark.', value_brl: 90 },
 ];
 
-// ─── 0. Clientes conhecidos e Armazenamento em Memória (Offline-First) ────────
-const FALLBACK_CLIENTS = {
-  'cli_luanda_001': {
-    id: 'cli_luanda_001',
-    name: 'Dra. Luanda Vasconcelos',
-    cpf: '105.558.774-85',
-    email: 'luanda.vasconcelos@email.com',
-    phone: '82998765432',
-    system_size_kw: 7.7,
-    quark_points: 1250,
-    referral_code: 'QUARK-LUAN85',
-  },
-  'c1234567-89ab-cdef-0123-456789abcdef': {
-    id: 'c1234567-89ab-cdef-0123-456789abcdef',
-    name: 'Dra. Luanda Vasconcelos',
-    cpf: '123.456.789-00',
-    email: 'luanda@clinicavasconcelos.med.br',
-    phone: '82988881122',
-    system_size_kw: 7.7,
-    quark_points: 2000,
-    referral_code: 'QUARK-LUAN00',
-  },
-  'f87a8b42-d6c1-4b47-bce4-6338b2512345': {
-    id: 'f87a8b42-d6c1-4b47-bce4-6338b2512345',
-    name: 'Arthur Duda',
-    cpf: '105.558.774-85',
-    email: 'arthurmoraesp12@gmail.com',
-    phone: '82994241835',
-    system_size_kw: 6.6,
-    quark_points: 1000,
-    referral_code: 'QUARK-ARTH85',
-  },
-  'd9876543-21ba-fedc-ba98-76543210fedc': {
-    id: 'd9876543-21ba-fedc-ba98-76543210fedc',
-    name: 'Haroldo Mendonça',
-    cpf: '321.654.987-11',
-    email: 'haroldo.mendonca@gmail.com',
-    phone: '82991234567',
-    system_size_kw: 10.5,
-    quark_points: 500,
-    referral_code: 'QUARK-HARO11',
-  },
-};
+// ─── 0. Armazenamento em Memória (Offline-First) ─────────────────────────────
+const FALLBACK_CLIENTS = {};
 
 const inMemoryBalances = new Map();
 const inMemoryReferrals = new Map();
@@ -95,11 +54,10 @@ async function resolveClientUser(clientId) {
 
   // Gera perfil sintético se não encontrado
   const cleanCode = 'QUARK-' + String(clientId).replace(/[^a-zA-Z0-9]/g, '').slice(0, 6).toUpperCase();
-  const balance = inMemoryBalances.get(clientId) ?? 1000;
+  const balance = inMemoryBalances.get(clientId) ?? 0;
   return {
     id: clientId,
     name: 'Cliente Quark',
-    phone: '82999990000',
     quark_points: balance,
     referral_code: cleanCode,
   };
