@@ -51,3 +51,6 @@ service_account.json
 backend/service_account.json
 .vercel
 .env*
+
+# Material interno gerado
+docs_privado/
