@@ -1,0 +1,165 @@
+// Páginas de captação (issue #79): medição só com aceite, envio sem resposta e WhatsApp sem dados do formulário.
+// Dados inventados; Supabase, Google e Meta são simulados. Não envia nada.
+import { test, expect, type Page, type Route } from "@playwright/test";
+
+const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "*" };
+const json = (route: Route, status: number, body: unknown) => route.fulfill({ status, headers: cors, contentType: "application/json", body: JSON.stringify(body) });
+const IDS = { gaId: "G-TESTE0000", metaPixelId: "000000000" };
+
+async function preparar(page: Page, ids: Record<string, string> = IDS) {
+  const db = { pedidos: [] as Route[], medicao: [] as string[], responder: true };
+  await page.route(/\/\/(?!127\.0\.0\.1|localhost)/, (route) => {
+    if (/googletagmanager|facebook|google-analytics/.test(route.request().url())) db.medicao.push(new URL(route.request().url()).host);
+    return route.abort();
+  });
+  await page.route(/\/(rest|auth|storage|functions)\/v1\//, (route) => json(route, 200, []));
+  await page.route(/\/rest\/v1\/rpc\/get_public_company/, (route) => json(route, 200, { company_name: "Empresa Exemplo", whatsapp: "82900000000", ...ids }));
+  await page.route(/\/rest\/v1\/rpc\/create_(crm|public)_lead/, (route) => {
+    if (route.request().method() === "OPTIONS") return json(route, 200, {});
+    db.pedidos.push(route);
+    if (db.responder) return json(route, 200, {});
+  });
+  return db;
+}
+
+const semRolagemLateral = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
+const aviso = (page: Page) => page.getByRole("region", { name: "Aviso de cookies" });
+const foto = async (page: Page, nome: string) => process.env.SHOTS && (await page.screenshot({ path: `${process.env.SHOTS}/${nome}.png` }));
+const semDados = async (link: ReturnType<Page["getByRole"]>) => {
+  const href = decodeURIComponent((await link.getAttribute("href"))!);
+  expect(href).toContain("wa.me/5582900000000?text=Olá");
+  expect(href).not.toMatch(/Cliente|98888|exemplo\.com/);
+};
+
+async function irAteContato(page: Page, rota: "captura" | "anamnese" | "bio") {
+  if (rota === "captura") {
+    await page.goto("/captura?interesse=solar");
+    const nome = page.getByPlaceholder("Seu nome");
+    for (let i = 0; i < 6 && !(await nome.isVisible()); i++) {
+      const telhado = page.getByRole("button", { name: /Cerâmico/ });
+      if (await telhado.isVisible()) await telhado.click();
+      else await page.getByRole("button", { name: /Continuar|Ver/ }).first().click();
+      await page.waitForTimeout(800);
+    }
+    await nome.fill("Cliente Exemplo");
+    await page.getByLabel("WhatsApp").fill("82 98888-7777");
+    await page.getByLabel("E-mail").fill("cliente@exemplo.com");
+    return page.getByRole("button", { name: /Quero receber gratuitamente|Enviando/ });
+  }
+  if (rota === "anamnese") {
+    await page.goto("/anamnese?s=solar&nome=Cliente%20Exemplo&tel=82988887777");
+    const fim = page.getByRole("button", { name: "Enviar anamnese" });
+    for (let i = 0; i < 10 && !(await fim.isVisible()); i++) {
+      const imediato = page.getByRole("button", { name: "Imediato" });
+      if (await imediato.isVisible()) await imediato.click();
+      const valor = page.getByRole("slider", { name: "Valor da conta" });
+      if (await valor.isVisible()) await valor.fill("500");
+      await page.getByRole("button", { name: /Continuar/ }).click();
+      await page.waitForTimeout(600);
+    }
+    return fim;
+  }
+  await page.goto("/bio");
+  await page.getByRole("button", { name: /^Energia solar/ }).click();
+  await page.waitForTimeout(800);
+  const nome = page.getByLabel("Seu nome");
+  for (let i = 0; i < 8 && !(await nome.isVisible()); i++) {
+    for (const grupo of await page.getByRole("group").all()) await grupo.getByRole("button").first().click();
+    await page.getByRole("button", { name: "Continuar" }).click();
+    await page.waitForTimeout(800);
+  }
+  await nome.fill("Cliente Exemplo");
+  await page.getByLabel("WhatsApp", { exact: true }).fill("82 98888-7777");
+  return page.locator('form button[type="submit"]');
+}
+
+const FINAL = {
+  captura: (p: Page) => p.getByRole("link", { name: "Falar com um especialista agora" }),
+  anamnese: (p: Page) => p.getByRole("link", { name: "Falar agora no WhatsApp" }),
+  bio: (p: Page) => p.getByRole("link", { name: "Adiantar pelo WhatsApp" }),
+};
+
+for (const [largura, altura] of [[390, 844], [1280, 800]]) {
+  test.describe(`${largura}px`, () => {
+    test.use({ viewport: { width: largura, height: altura } });
+
+    for (const rota of ["captura", "anamnese", "bio"] as const) {
+      test(`${rota}: sem resposta em 15s avisa, não repete o pedido e segue quando ele chega`, async ({ page }) => {
+        await page.clock.install();
+        const db = await preparar(page, {});
+        db.responder = false;
+        const enviar = await irAteContato(page, rota);
+        await enviar.click();
+        await expect.poll(() => db.pedidos.length).toBe(1);
+        await page.clock.fastForward(16_000);
+        const alerta = page.getByRole("alert");
+        await expect(alerta).toContainText("o pedido pode já ter chegado");
+        await semDados(alerta.getByRole("link", { name: "Falar no WhatsApp" }));
+        await expect(enviar).toBeEnabled();
+        if (rota !== "anamnese") await expect(page.getByLabel("WhatsApp", { exact: true })).toHaveValue("(82) 98888-7777");
+        else await expect(page.getByText("(82) 98888-7777")).toBeVisible();
+        expect(await semRolagemLateral(page)).toBe(true);
+        // o botão do WhatsApp aparece sem a pessoa rolar e sem nada por cima
+        await expect
+          .poll(() => alerta.getByRole("link").evaluate((a) => {
+            const r = a.getBoundingClientRect();
+            return a.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+          }))
+          .toBe(true);
+        await foto(page, `${rota}-demora-${largura}`);
+
+        await enviar.click(); // tentar de novo espera o mesmo pedido
+        await page.clock.fastForward(16_000);
+        await expect(alerta).toContainText("o pedido pode já ter chegado");
+        expect(db.pedidos.length).toBe(1);
+
+        await json(db.pedidos[0], 200, {});
+        await semDados(FINAL[rota](page));
+        expect(db.pedidos.length).toBe(1);
+        expect(db.medicao).toEqual([]);
+      });
+    }
+
+    for (const rota of ["captura", "anamnese", "bio"] as const) {
+      test(`${rota}: medição só depois do aceite`, async ({ page }) => {
+        const db = await preparar(page);
+        await page.goto(`/${rota}`);
+        await expect(aviso(page)).toBeInViewport({ ratio: 1 });
+        await page.waitForTimeout(500);
+        expect(db.medicao).toEqual([]);
+        expect(await semRolagemLateral(page)).toBe(true);
+        await foto(page, `${rota}-aviso-${largura}`);
+
+        await aviso(page).getByRole("button", { name: "Recusar" }).click();
+        await page.reload();
+        await page.waitForTimeout(1000);
+        await expect(aviso(page)).toHaveCount(0);
+        expect(db.medicao).toEqual([]);
+
+        await page.getByRole("button", { name: "Preferências de cookies" }).click();
+        await aviso(page).getByRole("button", { name: "Aceitar" }).click();
+        await expect.poll(() => [...new Set(db.medicao)].sort()).toEqual(["connect.facebook.net", "www.googletagmanager.com"]);
+      });
+    }
+
+    test("sem ID cadastrado nada aparece nem carrega", async ({ page }) => {
+      const db = await preparar(page, { gaId: "", metaPixelId: "" });
+      for (const rota of ["captura", "anamnese", "bio"]) {
+        await page.goto(`/${rota}`);
+        await page.waitForTimeout(1000);
+        await expect(aviso(page)).toHaveCount(0);
+        await expect(page.getByRole("button", { name: "Preferências de cookies" })).toHaveCount(0);
+      }
+      expect(db.medicao).toEqual([]);
+    });
+
+    test("nome e telefone saem do endereço da anamnese antes da medição", async ({ page }) => {
+      await preparar(page);
+      await page.addInitScript(() => localStorage.setItem("quark_cookie_consent", "accepted"));
+      await page.goto("/anamnese?s=solar&nome=Cliente%20Exemplo&tel=82988887777");
+      await expect.poll(() => page.url()).not.toContain("nome=");
+      expect(page.url()).not.toContain("tel=");
+      expect(page.url()).toContain("s=solar");
+    });
+  });
+}

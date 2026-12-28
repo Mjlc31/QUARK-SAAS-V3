@@ -4,8 +4,8 @@ import { ArrowLeft, ArrowRight, BadgeCheck, Check, ChevronRight, ClipboardList, 
 import { cx } from "@/components/ui";
 import { SERVICES, type ServiceDef, type ServiceId } from "@/lib/services";
 import { whatsappUrl } from "@/lib/format";
-import { Chip, Logo, PublicBackdrop, PublicInput, SendError, maskPhone, phoneValid, submitPublicLead, trackConversion, usePublicCompany } from "@/components/public/shared";
-import { TrackingScripts } from "@/components/capture/tracking";
+import { Chip, Logo, PublicBackdrop, PublicInput, SendError, maskPhone, phoneValid, submitPublicLead, trackConversion, usePublicCompany, useSafeSend, SLOW_SEND } from "@/components/public/shared";
+import { CookiePrefs, TrackingScripts } from "@/components/capture/tracking";
 
 /** Pergunta rápida específica de cada serviço (1 toque) — qualifica o lead sem cansar. */
 const QUICK: Record<ServiceId, { key: string; question: string; options: string[]; multi?: boolean }[]> = {
@@ -53,8 +53,8 @@ export default function BioLanding() {
   const [answers, setAnswers] = useState<Record<string, string | string[]>>({});
   const [form, setForm] = useState({ name: "", phone: "", city: "Maceió", website: "" });
   const [touched, setTouched] = useState(false);
-  const [sending, setSending] = useState(false);
-  const [error, setError] = useState("");
+  const { sending, problem, send: sendSafe } = useSafeSend();
+  const error = problem === "sem-resposta" ? SLOW_SEND : problem ? "Não conseguimos enviar agora. Tente de novo ou chame no WhatsApp." : "";
   const topRef = useRef<HTMLDivElement>(null);
 
   const go = (s: Step) => {
@@ -84,13 +84,11 @@ export default function BioLanding() {
     [service, questions, answers],
   );
 
-  async function send(e: React.FormEvent) {
+  function send(e: React.FormEvent) {
     e.preventDefault();
     setTouched(true);
     if (!service || form.name.trim().length < 2 || !phoneValid(form.phone)) return;
-    setSending(true);
-    setError("");
-    const ok = await submitPublicLead({
+    sendSafe(() => submitPublicLead({
       name: form.name.trim(),
       phone: form.phone,
       city: form.city,
@@ -102,14 +100,14 @@ export default function BioLanding() {
       answers: { ...answers, servico: service.label },
       owner: params.get("v"),
       website: form.website,
+    }), () => {
+      trackConversion(service.id);
+      go("done");
     });
-    setSending(false);
-    if (!ok) return setError("Não conseguimos enviar agora. Tente de novo ou chame no WhatsApp.");
-    trackConversion(service.id);
-    go("done");
   }
 
-  const waMessage = `Olá! Me chamo ${form.name.split(" ")[0] || ""} e tenho interesse em ${service?.label.toLowerCase() ?? "seus serviços"}. Acabei de preencher o formulário pelo Instagram.`;
+  // sem dados do formulário: o endereço do link pode ir para a medição de visitas
+  const waMessage = `Olá! Tenho interesse em ${service?.label.toLowerCase() ?? "seus serviços"}. Acabei de preencher o formulário pelo Instagram.`;
 
   return (
     <div translate="no" className="notranslate relative min-h-dvh font-sans text-white antialiased">
@@ -218,6 +216,7 @@ export default function BioLanding() {
               </a>
             )}
             <Footer name={company.company_name} />
+            <CookiePrefs metaPixelId={company.metaPixelId} gaId={company.gaId} />
           </main>
         )}
 
@@ -298,6 +297,7 @@ export default function BioLanding() {
             </div>
             <p className="mt-4 text-xs text-zinc-500">A anamnese leva 2 minutos e deixa sua proposta muito mais precisa.</p>
             <Footer name={company.company_name} />
+            <CookiePrefs metaPixelId={company.metaPixelId} gaId={company.gaId} />
           </main>
         )}
       </div>

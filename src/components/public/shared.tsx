@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { supabase } from "@/lib/supabaseClient";
 import { cx } from "@/components/ui";
 import { whatsappUrl } from "@/lib/format";
@@ -60,6 +60,45 @@ export async function submitPublicLead(p: LeadPayload): Promise<boolean> {
     p: { ...payload, segment: ["solar", "save", "eletroposto", "manutencao", "gestao"].includes(payload.segment) ? payload.segment : "solar", notes: [p.summary, p.notes].filter(Boolean).join(" · ") },
   });
   return !legacy.error;
+}
+
+/** Tempo sem resposta até a tela sair de "Enviando…". */
+export const SEND_WAIT_MS = 15_000;
+export const SLOW_SEND = "Ainda não tivemos resposta, e o pedido pode já ter chegado. Tente de novo em instantes ou chame no WhatsApp.";
+
+/**
+ * Envio dos formulários públicos. O pedido em andamento não é cancelado nem repetido: "tentar de novo"
+ * volta a esperar por ele, e se a resposta chegar depois do aviso a tela segue normalmente.
+ */
+export function useSafeSend() {
+  const [sending, setSending] = useState(false);
+  const [problem, setProblem] = useState<"" | "falhou" | "sem-resposta">("");
+  const pending = useRef(false);
+  const timer = useRef(0);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+
+  function send(request: () => Promise<boolean>, onOk: () => void) {
+    setProblem("");
+    setSending(true);
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => {
+      setSending(false);
+      setProblem("sem-resposta");
+    }, SEND_WAIT_MS);
+    if (pending.current) return;
+    pending.current = true;
+    request()
+      .catch(() => false)
+      .then((ok) => {
+        pending.current = false;
+        window.clearTimeout(timer.current);
+        setSending(false);
+        setProblem(ok ? "" : "falhou");
+        if (ok) onOk();
+      });
+  }
+
+  return { sending, problem, send, reset: () => setProblem("") };
 }
 
 /** Marca a conversão no Pixel da Meta e no Google Analytics, se configurados. */
@@ -129,8 +168,13 @@ export function PublicInput({ label, error, ...rest }: React.InputHTMLAttributes
 
 /** Aviso de envio que falhou, com o WhatsApp da empresa como outro caminho. O formulário continua preenchido. */
 export function SendError({ children, whatsapp, message }: { children: ReactNode; whatsapp?: string | null; message: string }) {
+  const box = useRef<HTMLDivElement>(null);
+  // o aviso pode nascer atrás da barra fixa de baixo: traz para o meio da tela
+  useEffect(() => {
+    box.current?.scrollIntoView({ block: "center", behavior: "smooth" });
+  }, [children]);
   return (
-    <div role="alert" className="mt-4 rounded-2xl bg-rose-500/10 px-4 py-3 text-sm text-rose-200 ring-1 ring-rose-500/30">
+    <div ref={box} role="alert" className="mt-4 rounded-2xl bg-rose-500/10 px-4 py-3 text-sm text-rose-200 ring-1 ring-rose-500/30">
       <p>{children}</p>
       {whatsapp && (
         <a href={whatsappUrl(whatsapp, message)} target="_blank" rel="noreferrer" className="mt-3 flex min-h-12 items-center justify-center rounded-xl bg-[#25D366] font-semibold text-[#062b14]">
