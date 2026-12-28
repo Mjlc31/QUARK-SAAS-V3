@@ -21,3 +21,9 @@ export const addDaysIso = (n, from = new Date()) => shift(maceioDay(from), 0, n)
 
 /** Hoje (ou `from`) mais `n` meses; dia que não existe transborda, como no `setMonth`. */
 export const addMonthsIso = (n, from = new Date()) => shift(maceioDay(from), n, 0);
+
+/** Os últimos `n` meses no calendário de Maceió, do mais antigo ao atual, ao meio-dia UTC do dia 1º. */
+export function lastMonths(n, now = new Date()) {
+  const [y, m] = maceioDay(now).split("-").map(Number);
+  return Array.from({ length: n }, (_, i) => new Date(Date.UTC(y, m - n + i, 1, 12)));
+}

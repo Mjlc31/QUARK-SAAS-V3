@@ -21,3 +21,7 @@ export const addDaysIso = (n: number, from: Date | string = new Date()) => shift
 
 /** Hoje (ou `from`) mais `n` meses; dia que não existe transborda, como no `setMonth`. */
 export const addMonthsIso = (n: number, from: Date | string = new Date()) => shift(maceioDay(from), n, 0);
+
+/** Dia de um registro. Meia-noite UTC exata é data sem hora guardada como instante: vale o próprio dia. */
+export const recordDay = (v: Date | string) =>
+  typeof v === "string" && /T00:00:00(\.0+)?(Z|\+00:00)$/.test(v) ? v.slice(0, 10) : maceioDay(v);

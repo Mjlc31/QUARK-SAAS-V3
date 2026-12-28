@@ -4,7 +4,7 @@ import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from 'recharts';
 import { toast } from 'sonner';
 import { supabase } from '../lib/supabaseClient';
 import { ProjectFinance } from '../types';
-import { maceioDay } from '../lib/dates';
+import { maceioDay, recordDay } from '../lib/dates';
 
 const fmt = (v: number) => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(v);
 
@@ -238,7 +238,7 @@ export const FinancialProlabore: React.FC<FinancialProlaboreProps> = ({ filterMo
                     systemSizeKw: kwp,
                     status: 'Venda Fechada',
                     updatedAt: o.updated_at || o.created_at || new Date().toISOString(),
-                    settlementDate: maceioDay(o.created_at || new Date()),
+                    settlementDate: recordDay(o.created_at || new Date()),
                     finance
                 };
             });

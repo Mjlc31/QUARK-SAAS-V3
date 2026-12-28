@@ -131,7 +131,7 @@ router.post('/alert-batch', requireTeam, async (req, res) => {
           alert_type,
           message: customizedMessage,
           channel,
-          scheduled_for: scheduled_for || now.split('T')[0],
+          scheduled_for: scheduled_for || maceioDay(now),
           status: 'pendente',
           created_at: now,
         })
@@ -247,7 +247,7 @@ router.post('/services', async (req, res) => {
       };
 
       if (status === 'concluido') {
-        updateData.completed_date = now.split('T')[0];
+        updateData.completed_date = maceioDay(now);
       }
 
       const { data, error } = await supabase

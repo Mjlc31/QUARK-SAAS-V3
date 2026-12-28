@@ -3,7 +3,7 @@
 process.env.TZ = 'UTC';
 import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
-import { addDaysIso, addMonthsIso, maceioDay, todayIso } from './dates.ts';
+import { addDaysIso, addMonthsIso, maceioDay, recordDay, todayIso } from './dates.ts';
 
 const MOMENTOS = [
   // [hora de Maceió, hoje, amanhã, daqui a 6 meses]
@@ -31,4 +31,10 @@ test('instante do banco vira o dia de Maceió; data só de dia não muda', () =>
   assert.equal(maceioDay('2027-01-01T03:00:00Z'), '2027-01-01');
   assert.equal(maceioDay('2027-01-01'), '2027-01-01');
   assert.equal(addDaysIso(0, '2027-01-01'), '2027-01-01');
+});
+
+test('data de instalação gravada à meia-noite UTC fica no mesmo dia', () => {
+  assert.equal(recordDay('2027-02-01T00:00:00+00:00'), '2027-02-01');
+  assert.equal(recordDay('2027-02-01T00:00:00.000Z'), '2027-02-01');
+  assert.equal(recordDay('2027-02-01T00:30:00Z'), '2027-01-31');
 });
