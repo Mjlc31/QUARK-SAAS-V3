@@ -1,3 +1,4 @@
+import { isDateExpired } from './format';
 /**
  * Motor de Inteligência Preditiva: Alertas "Precisa de Atenção"
  * Identifica oportunidades de venda que podem esfriar, propostas não abertas,
@@ -205,7 +206,9 @@ export function computeAlerts(
   const overdueTasks = tasks.filter((t) => {
     const isDone = t.completed || t.done;
     const due = t.deadline || t.due_at || t.dueDate;
-    return !isDone && due && new Date(due).getTime() < now;
+    if (isDone || !due) return false;
+    // prazo só com data vence no fim do dia local, não à meia-noite UTC
+    return String(due).length === 10 ? isDateExpired(due, new Date(now)) : new Date(due).getTime() < now;
   });
 
   if (overdueTasks.length > 0) {

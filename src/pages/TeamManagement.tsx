@@ -22,6 +22,7 @@ import {
   TeamFeedItem
 } from '../lib/team';
 import { brl, fmtNum } from '../lib/quick-quote';
+import { formatDateOnlyBR, isDateExpired, isDueToday } from '../lib/format';
 import { getStoredXpEvents, XpEvent } from '../lib/gamification';
 
 type DetailTab = 'timeline' | 'tarefas' | 'leads';
@@ -55,8 +56,6 @@ const TeamManagement: React.FC = () => {
   // Calcula métricas de cada membro no período
   const memberStatsList: MemberPerformanceStats[] = useMemo(() => {
     const now = new Date();
-    const endToday = new Date(now);
-    endToday.setHours(23, 59, 59, 999);
 
     return teamMembers.map((member) => {
       // Tarefas atribuídas a este membro
@@ -67,13 +66,12 @@ const TeamManagement: React.FC = () => {
       const tasksDone = memberTasks.filter((t) => t.completed).length;
       const tasksLate = memberTasks.filter((t) => {
         if (t.completed || !t.deadline) return false;
-        return new Date(t.deadline).getTime() < now.getTime();
+        return isDateExpired(t.deadline, now);
       }).length;
 
       const tasksToday = memberTasks.filter((t) => {
         if (t.completed || !t.deadline) return false;
-        const d = new Date(t.deadline).getTime();
-        return d >= now.getTime() && d <= endToday.getTime();
+        return isDueToday(t.deadline, now);
       }).length;
 
       const totalTasksTracked = tasksDone + tasksLate;
@@ -162,7 +160,8 @@ const TeamManagement: React.FC = () => {
       if (t.completed && t.assignee) {
         list.push({
           id: `task-${t.id}`,
-          timestamp: t.deadline || new Date().toISOString(),
+          // prazo é só data: meio-dia local evita cair no dia anterior
+          timestamp: t.deadline ? `${t.deadline.slice(0, 10)}T12:00:00` : new Date().toISOString(),
           userId: t.assignee,
           userName: t.assignee,
           type: 'tarefa',
@@ -507,7 +506,7 @@ const TeamManagement: React.FC = () => {
                       </div>
                       <div className="mt-1 flex items-center justify-between text-[10px] text-zinc-500">
                         <span>Resp: {t.assignee || 'Não atribuído'}</span>
-                        {t.deadline && <span>Prazo: {new Date(t.deadline).toLocaleDateString('pt-BR')}</span>}
+                        {t.deadline && <span>Prazo: {formatDateOnlyBR(t.deadline)}</span>}
                       </div>
                     </div>
                   ))}

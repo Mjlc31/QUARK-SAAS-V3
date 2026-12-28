@@ -207,7 +207,8 @@ export function useClientTelemetry(clientId?: string | null) {
       let nextMaintenanceDate = intelligence?.next_maintenance_date;
       if (!nextMaintenanceDate && lastMaintenanceDate) {
         const d = new Date(lastMaintenanceDate);
-        d.setMonth(d.getMonth() + 6);
+        // data só de dia é lida em UTC: somar em UTC não troca o dia na virada do mês
+        d.setUTCMonth(d.getUTCMonth() + 6);
         nextMaintenanceDate = d.toISOString().slice(0, 10);
       } else if (!nextMaintenanceDate) {
         const d = new Date();
