@@ -1,6 +1,8 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { supabase } from "@/lib/supabaseClient";
 import { cx } from "@/components/ui";
+import { whatsappUrl } from "@/lib/format";
+import { maskPhone, phoneValid } from "@/lib/phone";
 
 export interface PublicCompanyInfo {
   company_name?: string | null;
@@ -71,15 +73,7 @@ export function trackConversion(service: string) {
   }
 }
 
-export function maskPhone(v: string) {
-  const d = v.replace(/\D/g, "").slice(0, 11);
-  if (d.length <= 2) return d ? `(${d}` : "";
-  if (d.length <= 7) return `(${d.slice(0, 2)}) ${d.slice(2)}`;
-  if (d.length <= 10) return `(${d.slice(0, 2)}) ${d.slice(2, 6)}-${d.slice(6)}`;
-  return `(${d.slice(0, 2)}) ${d.slice(2, 7)}-${d.slice(7)}`;
-}
-
-export const phoneValid = (v: string) => v.replace(/\D/g, "").length >= 10;
+export { maskPhone, phoneValid };
 
 /** Fundo premium das páginas públicas: noite profunda com brilhos da marca. */
 export function PublicBackdrop() {
@@ -130,5 +124,19 @@ export function PublicInput({ label, error, ...rest }: React.InputHTMLAttributes
       />
       {error && <span className="mt-1 block text-xs text-rose-300">{error}</span>}
     </label>
+  );
+}
+
+/** Aviso de envio que falhou, com o WhatsApp da empresa como outro caminho. O formulário continua preenchido. */
+export function SendError({ children, whatsapp, message }: { children: ReactNode; whatsapp?: string | null; message: string }) {
+  return (
+    <div role="alert" className="mt-4 rounded-2xl bg-rose-500/10 px-4 py-3 text-sm text-rose-200 ring-1 ring-rose-500/30">
+      <p>{children}</p>
+      {whatsapp && (
+        <a href={whatsappUrl(whatsapp, message)} target="_blank" rel="noreferrer" className="mt-3 flex min-h-12 items-center justify-center rounded-xl bg-[#25D366] font-semibold text-[#062b14]">
+          Falar no WhatsApp
+        </a>
+      )}
+    </div>
   );
 }

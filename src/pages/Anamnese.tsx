@@ -6,7 +6,7 @@ import { SERVICES, type ServiceId } from "@/lib/services";
 import { MACEIO_TARIFF } from "@/lib/defaults";
 import { brl, fmtNum } from "@/lib/pricing";
 import { whatsappUrl } from "@/lib/format";
-import { Chip, Logo, PublicBackdrop, PublicInput, maskPhone, phoneValid, submitPublicLead, trackConversion, usePublicCompany } from "@/components/public/shared";
+import { Chip, Logo, PublicBackdrop, PublicInput, SendError, maskPhone, phoneValid, submitPublicLead, trackConversion, usePublicCompany } from "@/components/public/shared";
 import { TrackingScripts } from "@/components/capture/tracking";
 
 type StepId = "servicos" | "voce" | "energia" | "detalhes" | "decisao" | "revisao" | "pronto";
@@ -447,7 +447,7 @@ export default function Anamnese() {
                   Autorizo a Quark Energia a usar estes dados para me atender e enviar a proposta (LGPD).
                 </label>
                 <input tabIndex={-1} autoComplete="off" aria-hidden className="hidden" value={a.website} onChange={(e) => set("website", e.target.value)} />
-                {error && <p className="rounded-xl bg-rose-500/10 px-4 py-3 text-sm text-rose-200 ring-1 ring-rose-500/30">{error}</p>}
+                {error && <SendError whatsapp={company.whatsapp} message="Olá! Quero falar com um especialista da Quark.">{error}</SendError>}
               </div>
             </StepShell>
           )}
