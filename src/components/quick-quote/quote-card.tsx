@@ -91,6 +91,9 @@ export const QuoteCard = forwardRef<HTMLDivElement, { q: QuickQuote; d: QuoteCar
             <div className="text-right">
               <p className="text-[9.5px] font-bold tracking-[0.16em] uppercase opacity-75">Em 25 anos</p>
               <p className="text-[18px] font-extrabold tabular-nums">{brl(q.savings25y, 0)}</p>
+              <p className="ml-auto max-w-[190px] text-[8px] leading-tight font-semibold opacity-75">
+                Estimativa. Fio B até 90% em 2028; 100% a partir de 2029 (regra ainda não definida).
+              </p>
             </div>
           </div>
 

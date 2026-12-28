@@ -17,6 +17,8 @@ export interface QuickParams {
   sunHours?: number;
   fioBTariff?: number;
   publicLighting?: number;
+  tariffIncrease?: number; // % ao ano na projeção
+  startYear?: number; // ano de início (define o percentual do fio B)
 }
 
 export function quickEstimate(p: QuickParams) {
@@ -40,8 +42,10 @@ export function quickEstimate(p: QuickParams) {
       connectionType,
       fioBTariff: p.fioBTariff ?? DEFAULT_INPUTS.fioBTariff,
       publicLighting: lighting,
+      tariffIncrease: p.tariffIncrease ?? DEFAULT_INPUTS.tariffIncrease,
     },
     0,
+    p.startYear,
   );
   return {
     consumption,
@@ -55,6 +59,7 @@ export function quickEstimate(p: QuickParams) {
     savingsPct: energy.savingsPct,
     annualSavings: energy.annualSavings,
     savings25y: energy.savings25y,
+    yearlySavings: energy.cashflow.map((c) => c.savings),
     co2Tons25y: energy.co2TonsPerYear * 25,
     trees: energy.treesEquivalent,
   };

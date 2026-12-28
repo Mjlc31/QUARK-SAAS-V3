@@ -456,13 +456,14 @@ export const OfferCard = forwardRef<HTMLDivElement, { q: QuickQuote; d: OfferDat
           </div>
           <div className="grid content-start gap-2">
             {[
-              [`${brl(q.savings25y / 1000, 0)} mil`, 'de economia em 25 anos'],
+              [`${brl(q.savings25y / 1000, 0)} mil`, 'de economia em 25 anos', 'Estimativa. Fio B até 90% em 2028; 100% a partir de 2029 (regra ainda não definida).'],
               [q.paybackYears > 0 ? `${fmtNum(q.paybackYears, 1)} anos` : `${fmtNum(q.coverage * 100)}%`, q.paybackYears > 0 ? 'para o sistema se pagar' : 'do consumo atendido'],
               [brl(q.billAfter, 0), `sua conta estimada (hoje ${brl(q.billBefore, 0)})`],
-            ].map(([v, l]) => (
+            ].map(([v, l, note]) => (
               <div key={l} className="rounded-[15px] bg-white/[0.07] px-3 py-1.5 ring-1 ring-white/12 backdrop-blur-md">
                 <p className="text-[16px] leading-none font-extrabold">{v}</p>
                 <p className="mt-0.5 text-[9px] leading-tight text-white/60">{l}</p>
+                {note && <p className="mt-0.5 text-[7.5px] leading-tight text-white/60">{note}</p>}
               </div>
             ))}
           </div>
