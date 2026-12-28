@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { supabase } from '../lib/supabaseClient';
 import { usePortal } from '../contexts/PortalContext';
+import { addMonthsIso } from '../lib/dates';
 
 const withTimeout = <T,>(p: PromiseLike<T>, ms = 1000): Promise<T> =>
   Promise.race([Promise.resolve(p), new Promise<never>((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
@@ -211,9 +212,7 @@ export function useClientTelemetry(clientId?: string | null) {
         d.setUTCMonth(d.getUTCMonth() + 6);
         nextMaintenanceDate = d.toISOString().slice(0, 10);
       } else if (!nextMaintenanceDate) {
-        const d = new Date();
-        d.setMonth(d.getMonth() + 4);
-        nextMaintenanceDate = d.toISOString().slice(0, 10);
+        nextMaintenanceDate = addMonthsIso(4);
       }
 
       return {

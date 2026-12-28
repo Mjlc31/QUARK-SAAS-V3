@@ -6,6 +6,7 @@ import { whatsappUrl, formatDateOnlyBR } from '../lib/format';
 import toast from 'react-hot-toast';
 import { AttentionAlerts } from '../components/AttentionAlerts';
 import { supabase } from '../lib/supabaseClient';
+import { todayIso } from '../lib/dates';
 
 // Datas de tarefa são 'YYYY-MM-DD' locais: nunca passar por new Date(str), que interpreta como UTC (dia anterior no Brasil)
 const localDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -33,7 +34,7 @@ const Tasks: React.FC = () => {
     title: '',
     assignee: teamMembers[0]?.name || 'Equipe',
     priority: 'Medium' as 'High' | 'Medium' | 'Low',
-    deadline: localDay(new Date()),
+    deadline: todayIso(),
     notifyWhatsapp: true,
     notifyEmail: false
   });
@@ -93,7 +94,7 @@ const Tasks: React.FC = () => {
         assignee: newTaskData.assignee,
         assignee_id: assigneeMember?.id,
         notify_whatsapp: newTaskData.notifyWhatsapp,
-        deadline: newTaskData.deadline || localDay(new Date()),
+        deadline: newTaskData.deadline || todayIso(),
         priority: newTaskData.priority
       });
     } catch {
@@ -181,7 +182,7 @@ const Tasks: React.FC = () => {
             if (!date) return <div key={`empty-${idx}`} className="bg-[#0c0c0e] min-h-[80px] md:h-32"></div>;
 
             const dateStr = localDay(date);
-            const isToday = new Date().toDateString() === date.toDateString();
+            const isToday = localDay(date) === todayIso();
             const dayTasks = tasks.filter(t => t.deadline?.slice(0, 10) === dateStr);
 
             return (

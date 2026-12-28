@@ -18,6 +18,7 @@ import { withTimeout } from "../hooks/useProjectTracking";
 import { supabase } from "../lib/supabaseClient";
 import { DEFAULT_CADENCE, renderCopy } from "../lib/cadence";
 import { recordXpEvent } from "../lib/gamification";
+import { addDaysIso } from '../lib/dates';
 
 const PROPOSAL_LABEL: Record<string, string> = { rascunho: "Rascunho", enviada: "Enviada", visualizada: "Visualizada", aceita: "Aceita", recusada: "Recusada" };
 
@@ -441,9 +442,7 @@ const CRM: React.FC = () => {
         city: opp.city || "Maceió",
       });
 
-      const taskDate = new Date();
-      if (step.day > 0) taskDate.setDate(taskDate.getDate() + step.day);
-      const deadline = taskDate.toISOString().split("T")[0];
+      const deadline = addDaysIso(step.day > 0 ? step.day : 0);
 
       const cadenceTask = {
         id: crypto.randomUUID(),

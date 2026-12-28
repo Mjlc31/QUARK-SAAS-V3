@@ -1,4 +1,5 @@
 import { supabase } from "./supabaseClient";
+import { todayIso } from './dates';
 
 /** Etapas do funil (coluna `status` da tabela opportunities). */
 export const OPPORTUNITY_STAGES = [
@@ -289,7 +290,7 @@ export async function convertToClient(o: Opportunity) {
             type: 'receita',
             category: (systemPower && systemPower > 10) ? 'instalacao_comercial' : 'instalacao_residencial',
             amount: contractAmount,
-            date: new Date().toISOString().split('T')[0],
+            date: todayIso(),
             status: 'pago',
             opportunity_id: validOppId,
             user_id: currentUserId,

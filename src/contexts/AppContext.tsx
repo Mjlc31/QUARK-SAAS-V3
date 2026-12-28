@@ -6,6 +6,7 @@ import { AuthProvider, useAuth } from './AuthContext';
 import { FinancialProvider } from './FinancialContext';
 import { ProjectProvider, useProject } from './ProjectContext';
 import { CrmProvider, useCrm } from './CrmContext';
+import { todayIso } from '../lib/dates';
 
 // We combine all contexts into one interface to avoid breaking existing code
 interface AppContextType extends ReturnType<typeof useAuth>, ReturnType<typeof useProject>, ReturnType<typeof useCrm> {
@@ -65,7 +66,7 @@ const LegacyAppProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
       id: crypto.randomUUID(),
       title: taskData.title!,
       assignee: taskData.assignee || 'Unassigned',
-      deadline: taskData.deadline || new Date().toISOString().slice(0, 10),
+      deadline: taskData.deadline || todayIso(),
       priority: taskData.priority || 'Medium',
       completed: false,
       ...(taskData.assignee_id && { assignee_id: taskData.assignee_id }),

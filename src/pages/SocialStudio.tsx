@@ -42,6 +42,7 @@ import {
 } from '../services/socialService';
 import toast from 'react-hot-toast';
 import { motion, AnimatePresence } from 'framer-motion';
+import { addDaysIso, maceioDay, todayIso } from '../lib/dates';
 
 // Exemplos de vídeos de engenharia e energia solar da Quark para teste instantâneo
 const SAMPLE_VIDEOS: BulkUploadItem[] = [
@@ -92,7 +93,7 @@ export const SocialStudio: React.FC = () => {
   const [staggerIntervalHours, setStaggerIntervalHours] = useState(24);
   const [staggerStartTime, setStaggerStartTime] = useState('18:00');
   const [staggerStartDate, setStaggerStartDate] = useState(
-    new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString().split('T')[0]
+    addDaysIso(1)
   );
   const [selectedPlatforms, setSelectedPlatforms] = useState<string[]>([
     'instagram',
@@ -424,7 +425,7 @@ export const SocialStudio: React.FC = () => {
 
   // Cálculo da data prevista para cada vídeo da lista de lote
   const calculateSlotDate = (index: number) => {
-    const base = new Date(staggerStartDate);
+    const base = new Date(`${staggerStartDate}T00:00:00`);
     const [hours, minutes] = staggerStartTime.split(':').map(Number);
     base.setHours(hours || 18, minutes || 0, 0, 0);
     const target = new Date(base.getTime() + index * staggerIntervalHours * 60 * 60 * 1000);
@@ -465,12 +466,13 @@ export const SocialStudio: React.FC = () => {
     for (let day = 1; day <= totalDays; day++) {
       const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
       const dayPosts = posts.filter(p => {
-        const pDate = (p.scheduled_at || p.created_at || '').substring(0, 10);
+        const quando = p.scheduled_at || p.created_at;
+        const pDate = quando ? maceioDay(quando) : '';
         return pDate === dateStr;
       });
 
       const isToday =
-        new Date().toISOString().substring(0, 10) === dateStr;
+        todayIso() === dateStr;
 
       days.push(
         <div

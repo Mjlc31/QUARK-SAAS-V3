@@ -33,11 +33,10 @@ import {
   type ReceiptRow
 } from '../lib/receipt';
 import { dataUrlToBytes, jpegToPdf } from '../lib/pdf-image';
+import { todayIso } from '../lib/dates';
 
 const PAGE_W = 794; // A4 em 96 DPI
 const PAGE_H = 1123;
-
-const today = () => new Date().toISOString().split('T')[0];
 
 const slug = (s: string) =>
   s
@@ -70,7 +69,7 @@ export default function ReceiptsPage() {
     description: '',
     method: 'PIX',
     installment: '',
-    paidAt: today(),
+    paidAt: todayIso(),
     city: 'Maceió/AL',
   });
 
@@ -291,7 +290,7 @@ export default function ReceiptsPage() {
       description: row.description,
       method: row.method,
       installment: row.installment,
-      paidAt: duplicate ? today() : row.paidAt,
+      paidAt: duplicate ? todayIso() : row.paidAt,
       city: row.city || 'Maceió/AL',
     });
     setLeadId(row.lead_id || null);
@@ -310,7 +309,7 @@ export default function ReceiptsPage() {
       description: '',
       method: 'PIX',
       installment: '',
-      paidAt: today(),
+      paidAt: todayIso(),
       city: 'Maceió/AL',
     });
     setLeadId(null);

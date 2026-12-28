@@ -2,6 +2,7 @@ import express from 'express';
 import { supabase } from '../services/supabase.js';
 import { requireTeam, requireClientAccess } from '../middleware/auth.js';
 import { syncClientWithSolarZ, syncAllSolarZ, getAllSolarZPlants } from '../services/solarz.js';
+import { addMonthsIso } from '../dates.js';
 
 const router = express.Router();
 
@@ -203,9 +204,7 @@ router.get(['/:clientId', '/api/portal/telemetry/:clientId'], requireClientAcces
       d.setMonth(d.getMonth() + 6);
       nextMaintenanceDate = d.toISOString().slice(0, 10);
     } else if (!nextMaintenanceDate) {
-      const d = new Date();
-      d.setMonth(d.getMonth() + 4);
-      nextMaintenanceDate = d.toISOString().slice(0, 10);
+      nextMaintenanceDate = addMonthsIso(4);
     }
 
     res.json({
