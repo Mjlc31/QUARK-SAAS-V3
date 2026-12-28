@@ -12,8 +12,8 @@ const yulia = () => JSON.parse(fs.readFileSync(path.join(raiz, 'exemplos/yulia.j
 const empresa = () => JSON.parse(fs.readFileSync(path.join(raiz, 'exemplos/empresa-financiamento.json'), 'utf8'));
 
 test('CPF e CNPJ', () => {
-  assert.ok(cpfValido('07571633435'));
-  assert.ok(!cpfValido('07571633436'));
+  assert.ok(cpfValido('11144477735'));
+  assert.ok(!cpfValido('11144477736'));
   assert.ok(!cpfValido('11111111111'));
   assert.ok(cnpjValido('11222333000181'));
   assert.ok(!cnpjValido('11222333000182'));

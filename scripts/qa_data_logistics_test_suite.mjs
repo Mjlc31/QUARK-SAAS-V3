@@ -137,7 +137,7 @@ async function runTestSuite() {
   console.log('--------------------------------------------------------------------------------');
 
   // Análise 1: Como o código lida com query de cliente garantida por UNIQUE constraint
-  const duplicateOppId = '15a4fb41-9475-4b1c-a4cb-3c5d8dc25765'; // Jose Hugo Ferro (saneado)
+  const duplicateOppId = '15a4fb41-9475-4b1c-a4cb-3c5d8dc25765'; // duplicata já saneada
   const maybeSingleTest = await supabase
     .from('client_portal_users')
     .select('id')

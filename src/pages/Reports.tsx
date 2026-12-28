@@ -365,25 +365,8 @@ const Reports: React.FC = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-white/5">
-              <tr className="hover:bg-white/5 transition-colors">
-                <td className="px-6 py-4 text-white font-medium flex items-center gap-3">
-                  <div className="w-8 h-8 rounded-full bg-slate-800 flex items-center justify-center text-xs border border-white/10">AD</div>
-                  Arthur Duda
-                </td>
-                <td className="px-6 py-4 text-slate-300">42</td>
-                <td className="px-6 py-4 text-slate-300">45 min</td>
-                <td className="px-6 py-4 text-green-400 font-bold">28%</td>
-                <td className="px-6 py-4 text-white">R$ 185.000</td>
-              </tr>
-              <tr className="hover:bg-white/5 transition-colors">
-                <td className="px-6 py-4 text-white font-medium flex items-center gap-3">
-                  <div className="w-8 h-8 rounded-full bg-slate-800 flex items-center justify-center text-xs border border-white/10">AA</div>
-                  Anderson Alves
-                </td>
-                <td className="px-6 py-4 text-slate-300">35</td>
-                <td className="px-6 py-4 text-slate-300">1h 20m</td>
-                <td className="px-6 py-4 text-green-400 font-bold">22%</td>
-                <td className="px-6 py-4 text-white">R$ 142.000</td>
+              <tr>
+                <td colSpan={5} className="px-6 py-6 text-center text-slate-400">Sem dados de desempenho por vendedor.</td>
               </tr>
             </tbody>
           </table>
