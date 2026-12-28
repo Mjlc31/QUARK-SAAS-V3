@@ -1,7 +1,7 @@
-import React, { useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useLocation } from "react-router-dom";
-import { Check, CheckSquare, Copy, Eye, EyeOff, FileText, Flame, LayoutGrid, Link2, List, MapPin, MessageCircle, Plus, Receipt, Search, Snowflake, Trash2, X, Zap } from "lucide-react";
+import { CalendarClock, Check, CheckSquare, Copy, Eye, EyeOff, FileText, Flame, LayoutGrid, Link2, List, MapPin, MessageCircle, Phone, Plus, Receipt, Search, Snowflake, Trash2, X, Zap } from "lucide-react";
 import { toast } from "react-hot-toast";
 import { OpportunityDetailsPanel } from "../components/OpportunityDetailsPanel";
 import { NewOpportunityModal } from "../components/crm/NewOpportunityModal";
@@ -9,10 +9,11 @@ import { ServiceBadges } from "../components/crm/ServiceBadges";
 import { cx } from "../components/ui";
 import { useAuth } from "../contexts/AuthContext";
 import { LOSS_REASONS, OPPORTUNITY_STAGES, convertToClient, formatCurrencyShort, isCold, leadScore, type OppProposal, type Opportunity } from "../lib/crm";
-import { formatPhone, relativeTime, whatsappUrl } from "../lib/format";
+import { formatDateOnlyBR, formatPhone, onlyDigits, relativeTime, whatsappUrl } from "../lib/format";
 import { useLive } from "../lib/live";
 import { brl, fmtNum } from "../lib/pricing";
 import type { ProposalView } from "../lib/proposal-tracking";
+import { QUEUES, inQueue, isLate, isOpenDeal, suggestNextStep, type QueueId } from "../lib/next-step";
 import { SERVICES, servicesOf, type ServiceId } from "../lib/services";
 import { withTimeout } from "../hooks/useProjectTracking";
 import { supabase } from "../lib/supabaseClient";
@@ -28,6 +29,9 @@ interface CrmData {
 }
 
 const SESSION_EXPIRED = "session-expired";
+
+/** Etapa que não é coluna do quadro (ex.: "Novo", de importação) aparece em Lead, para o negócio não sumir. */
+const stageOf = (o: Pick<Opportunity, "status">) => (OPPORTUNITY_STAGES.some((s) => s.id === o.status) ? o.status : "Lead");
 
 /** O banco é a única fonte: falha vira estado de erro na tela, nunca cache do navegador. */
 async function loadCrm(): Promise<CrmData> {
@@ -106,6 +110,8 @@ const CRM: React.FC = () => {
   const [searchTerm, setSearchTerm] = useState("");
   const [serviceFilter, setServiceFilter] = useState<ServiceId | "todos">("todos");
   const [showOnlyHot, setShowOnlyHot] = useState(false);
+  const [queue, setQueue] = useState<QueueId | null>(null);
+  const [mobileStage, setMobileStage] = useState<string>("Lead");
   const [viewMode, setViewMode] = useState<"board" | "list">("board");
   const [isFormOpen, setIsFormOpen] = useState(false);
   // Outras abas (ex.: Faturas do site) abrem uma oportunidade direto, via state do router (fora da URL).
@@ -161,7 +167,19 @@ const CRM: React.FC = () => {
     setOpps((prev) => prev.map((o) => (previous.has(o.id) ? { ...o, status: newStage } : o)));
     setSelectedLeadIds(new Set());
 
-    const saved = await writeOpps(ids, { status: newStage });
+    // Quem já tem passo de hoje em diante só muda de etapa.
+    const steps = new Map(opportunities.filter((o) => previous.has(o.id)).map((o) => [o.id, suggestNextStep(o, newStage)]));
+    const suggested = ids.filter((id) => steps.get(id)?.next_action_date);
+    const kept = ids.filter((id) => !suggested.includes(id));
+    const saved = new Set(
+      (
+        await Promise.all([
+          suggested.length ? writeOpps(suggested, { status: newStage, ...steps.get(suggested[0]) }) : new Set<string>(),
+          kept.length ? writeOpps(kept, { status: newStage }) : new Set<string>(),
+        ])
+      ).flatMap((s) => [...s]),
+    );
+    setOpps((prev) => prev.map((o) => (saved.has(o.id) ? { ...o, ...steps.get(o.id) } : o)));
     const failed = count - saved.size;
     if (failed > 0) {
       setOpps((prev) => prev.map((o) => (previous.has(o.id) && !saved.has(o.id) ? { ...o, status: previous.get(o.id)! } : o)));
@@ -177,12 +195,6 @@ const CRM: React.FC = () => {
     if (!confirm(`Excluir definitivamente os ${count} leads selecionados? Esta ação não pode ser desfeita.`)) return;
 
     const ids = Array.from(selectedLeadIds);
-
-    fetch("/api/opportunities/bulk-delete", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ids }),
-    }).catch(() => {});
 
     const saved = await writeOpps(ids, { deleted_at: new Date().toISOString() });
     setOpps((prev) => prev.filter((o) => !saved.has(o.id)));
@@ -234,6 +246,8 @@ const CRM: React.FC = () => {
     );
   };
 
+  const viewsOf = (opp: Opportunity) => getOppProposalInfo(opp)?.views.length ?? 0;
+
   const filtered = useMemo(() => {
     const q = searchTerm.toLowerCase().trim();
     return opportunities.filter((opp) => {
@@ -244,10 +258,23 @@ const CRM: React.FC = () => {
         (opp.city ?? "").toLowerCase().includes(q) ||
         (opp.source ?? "").toLowerCase().includes(q);
       const matchesService = serviceFilter === "todos" || servicesOf(opp).some((s) => s.id === serviceFilter);
-      const matchesHot = !showOnlyHot || leadScore(opp, getOppProposalInfo(opp)?.views.length ?? 0) >= 75;
-      return matchesSearch && matchesService && matchesHot;
+      const matchesHot = !showOnlyHot || leadScore(opp, viewsOf(opp)) >= 75;
+      const matchesQueue = !queue || inQueue(queue, opp, viewsOf(opp));
+      return matchesSearch && matchesService && matchesHot && matchesQueue;
     });
-  }, [opportunities, searchTerm, serviceFilter, showOnlyHot, byLead]);
+  }, [opportunities, searchTerm, serviceFilter, showOnlyHot, queue, byLead]);
+
+  // No celular aparece uma etapa por vez: ao filtrar, vai para a primeira que tem resultado.
+  useEffect(() => {
+    const has = (id: string) => filtered.some((o) => stageOf(o) === id);
+    const next = !has(mobileStage) && OPPORTUNITY_STAGES.find((s) => has(s.id));
+    if (next) setMobileStage(next.id);
+  }, [searchTerm, serviceFilter, showOnlyHot, queue]);
+
+  const queueCounts = useMemo(
+    () => QUEUES.map((q) => ({ ...q, count: opportunities.filter((o) => inQueue(q.id, o, viewsOf(o))).length })),
+    [opportunities, byLead],
+  );
 
   const serviceStats = useMemo(
     () =>
@@ -314,7 +341,7 @@ const CRM: React.FC = () => {
 
   const executeStatusChange = async (opp: Opportunity, status: string, reason?: string) => {
     if (opp.status === status || savingIds.current.has(opp.id)) return;
-    savingIds.current.add(opp.id); // clique duplo não grava nem dispara automação duas vezes
+    savingIds.current.add(opp.id); // clique duplo não grava duas vezes
 
     let resolvedAmount = Number(opp.amount || (opp as any).value || 0);
     let resolvedPower = Number(opp.system_power || 0);
@@ -345,8 +372,10 @@ const CRM: React.FC = () => {
       }
     }
 
+    const nextStep = suggestNextStep(opp, status);
     const updatedOpp: Opportunity = {
       ...opp,
+      ...nextStep,
       status,
       amount: resolvedAmount > 0 ? resolvedAmount : opp.amount,
       system_power: resolvedPower > 0 ? resolvedPower : opp.system_power,
@@ -357,6 +386,7 @@ const CRM: React.FC = () => {
 
     const updatePayload: Partial<Opportunity> = {
       status,
+      ...nextStep,
       ...(resolvedAmount > 0 ? { amount: resolvedAmount } : {}),
       ...(resolvedPower > 0 ? { system_power: resolvedPower } : {})
     };
@@ -364,10 +394,10 @@ const CRM: React.FC = () => {
 
     const saved = await writeOpps([opp.id], updatePayload);
     savingIds.current.delete(opp.id);
-    // Nada de cliente, financeiro, nota, XP, tarefa ou WhatsApp sem o banco confirmar a etapa.
+    // Nada de cliente, financeiro, nota, XP ou tarefa sem o banco confirmar a etapa.
     if (!saved.has(opp.id)) {
-      const { status: oldStatus, amount, system_power, loss_reason } = opp;
-      setOpps((prev) => prev.map((o) => (o.id === opp.id ? { ...o, status: oldStatus, amount, system_power, loss_reason } : o)));
+      const { status: oldStatus, amount, system_power, loss_reason, next_action_date, next_action_text } = opp;
+      setOpps((prev) => prev.map((o) => (o.id === opp.id ? { ...o, status: oldStatus, amount, system_power, loss_reason, next_action_date, next_action_text } : o)));
       toast.error(`Não foi possível mudar a etapa de "${opp.title}". O cartão voltou para a etapa anterior.`);
       reload();
       return;
@@ -421,6 +451,7 @@ const CRM: React.FC = () => {
     } catch (_) {}
 
     if (status === "Ganho") toast.success(`🎉 ${opp.title} virou cliente! (+100 XP)`);
+    else if (nextStep.next_action_date) toast.success(`Próximo passo em ${formatDateOnlyBR(nextStep.next_action_date)}: ${nextStep.next_action_text}`);
 
     // 2. Cadência Automática de Vendas: Criar tarefa inteligente com copy
     const stageMap: Record<string, import("../lib/types").LeadStatus> = {
@@ -481,14 +512,6 @@ const CRM: React.FC = () => {
         }]).then(() => {});
       } catch (err) {}
     }
-
-    let text = "";
-    if (status === "Qualificado") text = `Olá ${opp.title}! Um dos nossos engenheiros da Quark Energia vai analisar o seu perfil de consumo.`;
-    if (status === "Ganho") text = `Parabéns ${opp.title}! Bem-vindo(a) à família Quark Energia. Estamos felizes em ter você conosco!`;
-    if (text && opp.phone) {
-      fetch("/api/evolution/send", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ number: opp.phone, text }) }).catch(() => {});
-      supabase.from("agent_notes").insert([{ entity_type: "opportunity", entity_id: opp.id, note: `Automação disparada (WhatsApp): "${text}"`, created_by_ai: true }]).then(() => {});
-    }
   };
 
   const handleDrop = async (e: React.DragEvent, status: string) => {
@@ -518,11 +541,6 @@ const CRM: React.FC = () => {
     if (updates.status && Object.keys(updates).length === 1) return;
     // Anotação só entra na lista depois do banco: desfazer apagaria o texto que a pessoa acabou de digitar.
     setOpps((prev) => prev.map((o) => (o.id === id ? { ...o, ...updates, notes: o.notes } : o)));
-    fetch(`/api/opportunities/${id}`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(updates),
-    }).catch(() => {});
     const { value, client_name, pipeline_stage, ...safeUpdates } = updates as any;
     const saved = await writeOpps([id], safeUpdates);
     if (!saved.has(id)) {
@@ -537,9 +555,6 @@ const CRM: React.FC = () => {
 
   const handleDelete = async (id: string) => {
     if (!confirm("Excluir esta oportunidade? Esta ação não pode ser desfeita.")) return;
-    fetch(`/api/opportunities/${id}`, {
-      method: "DELETE",
-    }).catch(() => {});
     const saved = await writeOpps([id], { deleted_at: new Date().toISOString() });
     if (!saved.has(id)) {
       toast.error("Não foi possível excluir a oportunidade. Tente de novo.");
@@ -556,23 +571,24 @@ const CRM: React.FC = () => {
   return (
     <div className="animate-enter relative flex min-h-[calc(100dvh-8rem)] flex-col lg:h-[calc(100dvh-5rem)]">
       {/* Cabeçalho */}
-      <div className="mb-5 flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
-        <div>
+      <div className="mb-4 flex items-center justify-between gap-3 sm:mb-5 lg:items-end">
+        <div className="min-w-0">
           <h1 className="font-display text-2xl font-semibold tracking-tight text-white sm:text-[28px]">Leads & CRM</h1>
-          <p className="mt-1 text-sm text-zinc-400">Cada negócio com o serviço vendido, a conta de luz e o engajamento com a proposta.</p>
+          <p className="mt-1 text-sm text-zinc-400 max-sm:hidden">Cada negócio com o serviço vendido, a conta de luz e o engajamento com a proposta.</p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2">
           <div className="relative">
             <button
               onClick={() => setLinksOpen((o) => !o)}
-              className="flex h-10 items-center gap-2 rounded-xl bg-zinc-900/70 px-3.5 text-sm font-semibold text-zinc-300 ring-1 ring-white/10 transition hover:text-white"
+              aria-label="Links de captura"
+              className="flex h-10 items-center gap-2 rounded-xl bg-zinc-900/70 px-3.5 text-sm font-semibold text-zinc-300 ring-1 ring-white/10 transition hover:text-white max-sm:h-11"
             >
-              <Link2 className="h-4 w-4" /> Links de captura
+              <Link2 className="h-4 w-4" /> <span className="max-sm:hidden">Links de captura</span>
             </button>
             {linksOpen && <CaptureLinks onClose={() => setLinksOpen(false)} />}
           </div>
-          <button onClick={() => setIsFormOpen(true)} className="btn-primary flex h-10 items-center gap-2 rounded-xl px-4 text-sm active:scale-95">
-            <Plus size={18} strokeWidth={2.5} /> Nova oportunidade
+          <button onClick={() => setIsFormOpen(true)} aria-label="Nova oportunidade" className="btn-primary flex h-10 items-center gap-2 rounded-xl px-4 text-sm active:scale-95 max-sm:h-11">
+            <Plus size={18} strokeWidth={2.5} /> Nova <span className="max-sm:hidden">oportunidade</span>
           </button>
         </div>
       </div>
@@ -594,7 +610,7 @@ const CRM: React.FC = () => {
       ) : (
       <>
       {/* Métricas */}
-      <div className="mb-4 grid shrink-0 grid-cols-2 gap-3 lg:grid-cols-4">
+      <div className="scrollbar-none mb-3 grid shrink-0 gap-3 max-sm:-mx-4 max-sm:auto-cols-[44%] max-sm:grid-flow-col max-sm:gap-2 max-sm:overflow-x-auto max-sm:px-4 sm:mb-4 sm:grid-cols-2 lg:grid-cols-4">
         <Metric label="Pipeline ponderado" value={brl(metrics.weighted, 0)} sub={`${metrics.open} negócios abertos`} />
         <Metric 
           label="Taxa de conversão" 
@@ -607,8 +623,26 @@ const CRM: React.FC = () => {
         <Metric label="Viram a proposta" value={String(metrics.viewedNotClosed)} sub="abertos e já visualizaram — ligue!" icon={<Eye className="h-3.5 w-3.5 text-violet-300" />} />
       </div>
 
+      {/* Fila do dia */}
+      <div className="scrollbar-none -mx-4 mb-3 flex shrink-0 gap-2 overflow-x-auto px-4 lg:mx-0 lg:px-0" role="group" aria-label="Fila do dia">
+        {queueCounts.map((q) => (
+          <button
+            key={q.id}
+            aria-pressed={queue === q.id}
+            onClick={() => setQueue(queue === q.id ? null : q.id)}
+            className={cx(
+              "flex h-11 shrink-0 items-center gap-2 rounded-xl px-3.5 text-[13px] font-semibold ring-1 transition sm:h-9",
+              queue === q.id ? "bg-lime-400 text-zinc-950 ring-lime-400" : "bg-zinc-900/60 text-zinc-300 ring-white/10 hover:ring-white/20",
+            )}
+          >
+            {q.label}
+            <span className={cx("tnum rounded-full px-1.5 text-[11px] font-bold", queue === q.id ? "bg-zinc-950/15" : q.id === "hoje" && q.count ? "bg-red-500/20 text-red-300" : "bg-white/5 text-zinc-400")}>{q.count}</span>
+          </button>
+        ))}
+      </div>
+
       {/* Serviços (filtro) */}
-      <div className="scrollbar-none -mx-4 mb-4 flex shrink-0 gap-2 overflow-x-auto px-4 lg:mx-0 lg:px-0">
+      <div className="scrollbar-none mb-4 flex shrink-0 gap-2 overflow-x-auto max-sm:hidden">
         <ServiceChip active={serviceFilter === "todos"} onClick={() => setServiceFilter("todos")} label="Todos" count={opportunities.length} />
         {serviceStats.map((s) => (
           <ServiceChip
@@ -624,32 +658,56 @@ const CRM: React.FC = () => {
       </div>
 
       {/* Busca e visualização */}
-      <div className="mb-4 flex shrink-0 flex-col gap-3 sm:flex-row sm:items-center">
+      <div className="mb-3 flex shrink-0 flex-col gap-2 sm:mb-4 sm:flex-row sm:items-center sm:gap-3">
         <div className="relative flex-1">
           <Search size={17} className="absolute top-1/2 left-3.5 -translate-y-1/2 text-zinc-500" />
           <input
             type="search"
             placeholder="Buscar por nome, telefone, cidade ou origem…"
-            className="h-10 w-full rounded-xl bg-zinc-900/60 pr-4 pl-10 text-sm text-zinc-100 ring-1 ring-white/10 transition outline-none placeholder:text-zinc-500 focus:ring-2 focus:ring-lime-400"
+            className="h-10 w-full rounded-xl bg-zinc-900/60 pr-4 pl-10 max-sm:h-11 text-sm text-zinc-100 ring-1 ring-white/10 transition outline-none placeholder:text-zinc-500 focus:ring-2 focus:ring-lime-400"
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
           />
         </div>
         <div className="flex gap-2">
+          <select
+            aria-label="Serviço"
+            value={serviceFilter}
+            onChange={(e) => setServiceFilter(e.target.value as ServiceId | "todos")}
+            className="h-11 min-w-0 flex-1 rounded-xl bg-zinc-900/60 px-3 text-sm font-semibold text-zinc-300 ring-1 ring-white/10 outline-none focus:ring-2 focus:ring-lime-400 sm:hidden"
+          >
+            <option value="todos">Todos os serviços</option>
+            {serviceStats.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.short} ({s.count})
+              </option>
+            ))}
+          </select>
           <button
+            aria-pressed={showOnlyHot}
             onClick={() => setShowOnlyHot(!showOnlyHot)}
             className={cx(
-              "flex h-10 flex-1 items-center justify-center gap-2 rounded-xl px-4 text-sm font-semibold ring-1 transition sm:flex-none",
+              "flex h-10 items-center justify-center gap-2 rounded-xl px-4 text-sm font-semibold ring-1 transition max-sm:h-11 max-sm:px-3",
               showOnlyHot ? "bg-orange-500/15 text-orange-300 ring-orange-500/30" : "bg-zinc-900/60 text-zinc-400 ring-white/10 hover:text-white",
             )}
           >
-            <Flame size={15} /> Quentes
+            <Flame size={15} /> <span className="max-sm:sr-only">Quentes</span>
           </button>
-          <div className="flex rounded-xl bg-zinc-900/60 p-1 ring-1 ring-white/10">
-            <button onClick={() => setViewMode("board")} className={cx("grid h-8 w-9 place-items-center rounded-lg transition", viewMode === "board" ? "bg-zinc-800 text-lime-300" : "text-zinc-500 hover:text-zinc-300")} title="Quadro" aria-label="Quadro">
+          {viewMode === "board" && (
+            <button
+              onClick={(e) => handleToggleSelectColumn(filtered.filter((o) => stageOf(o) === mobileStage), e)}
+              className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-zinc-900/60 text-zinc-400 ring-1 ring-white/10 sm:hidden"
+              title="Selecionar todos da etapa"
+              aria-label="Selecionar todos da etapa"
+            >
+              <CheckSquare size={16} />
+            </button>
+          )}
+          <div className="flex rounded-xl bg-zinc-900/60 p-1 ring-1 ring-white/10 max-sm:p-0">
+            <button onClick={() => setViewMode("board")} className={cx("grid h-8 w-9 place-items-center rounded-lg transition max-sm:h-11 max-sm:w-11", viewMode === "board" ? "bg-zinc-800 text-lime-300" : "text-zinc-500 hover:text-zinc-300")} title="Quadro" aria-label="Quadro">
               <LayoutGrid size={16} />
             </button>
-            <button onClick={() => setViewMode("list")} className={cx("grid h-8 w-9 place-items-center rounded-lg transition", viewMode === "list" ? "bg-zinc-800 text-lime-300" : "text-zinc-500 hover:text-zinc-300")} title="Lista" aria-label="Lista">
+            <button onClick={() => setViewMode("list")} className={cx("grid h-8 w-9 place-items-center rounded-lg transition max-sm:h-11 max-sm:w-11", viewMode === "list" ? "bg-zinc-800 text-lime-300" : "text-zinc-500 hover:text-zinc-300")} title="Lista" aria-label="Lista">
               <List size={16} />
             </button>
           </div>
@@ -680,19 +738,40 @@ const CRM: React.FC = () => {
             setSearchTerm("");
             setServiceFilter("todos");
             setShowOnlyHot(false);
+            setQueue(null);
           }}
         />
       ) : viewMode === "board" ? (
-        <div className="custom-scrollbar -mx-4 flex-1 overflow-x-auto overflow-y-hidden px-4 pb-4 lg:mx-0 lg:px-0">
-          <div className="flex h-full min-w-max flex-row items-start gap-4">
+        <>
+        <div className="scrollbar-none -mx-4 mb-3 flex shrink-0 gap-1.5 overflow-x-auto px-4 sm:hidden" role="tablist" aria-label="Etapas">
+          {OPPORTUNITY_STAGES.map((s) => (
+            <button
+              key={s.id}
+              role="tab"
+              aria-selected={mobileStage === s.id}
+              onClick={() => setMobileStage(s.id)}
+              className={cx(
+                "flex h-11 shrink-0 items-center gap-1.5 rounded-xl px-3 text-sm font-semibold transition",
+                mobileStage === s.id ? "bg-white/10 text-white ring-1 ring-white/15" : "text-zinc-400",
+              )}
+            >
+              <span className="h-2 w-2 rounded-full" style={{ background: s.color }} />
+              {s.name}
+              <span className="tnum text-xs text-zinc-400">{filtered.filter((o) => stageOf(o) === s.id).length}</span>
+            </button>
+          ))}
+        </div>
+        <div className="custom-scrollbar -mx-4 flex-1 px-4 pb-4 sm:overflow-x-auto sm:overflow-y-hidden lg:mx-0 lg:px-0">
+          <div className="flex h-full flex-row items-start gap-4 sm:min-w-max">
             {OPPORTUNITY_STAGES.map((column) => {
-              const columnOpps = filtered.filter((o) => (o.status || "Lead") === column.id);
+              const columnOpps = filtered.filter((o) => stageOf(o) === column.id);
               const total = columnOpps.reduce((acc, o) => acc + (o.amount || 0), 0);
               return (
                 <div
                   key={column.id}
                   className={cx(
-                    "flex h-full max-h-[75dvh] w-[85vw] shrink-0 flex-col overflow-hidden rounded-2xl bg-zinc-950/70 ring-1 transition sm:w-[300px] lg:max-h-none",
+                    "flex w-full shrink-0 flex-col rounded-2xl transition sm:h-full sm:max-h-[75dvh] sm:w-[300px] sm:overflow-hidden sm:bg-zinc-950/70 sm:ring-1 lg:max-h-none",
+                    column.id !== mobileStage && "max-sm:hidden",
                     dragOver === column.id ? "ring-2 ring-lime-400/50" : "ring-white/5",
                   )}
                   onDragOver={(e) => {
@@ -702,7 +781,7 @@ const CRM: React.FC = () => {
                   onDragLeave={() => setDragOver(null)}
                   onDrop={(e) => handleDrop(e, column.id)}
                 >
-                  <div className="shrink-0 border-b border-white/5 px-4 pt-3.5 pb-3">
+                  <div className="shrink-0 border-b border-white/5 px-4 pt-3.5 pb-3 max-sm:hidden">
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-2">
                         <span className="h-2 w-2 rounded-full" style={{ background: column.color, boxShadow: `0 0 10px ${column.color}` }} />
@@ -730,10 +809,11 @@ const CRM: React.FC = () => {
                       </div>
                     </div>
                   </div>
-                  <div className="custom-scrollbar flex-1 space-y-2.5 overflow-y-auto p-2.5">
+                  <div className="custom-scrollbar flex-1 space-y-2.5 sm:overflow-y-auto sm:p-2.5">
                     {columnOpps.length === 0 && (
                       <div className="flex h-24 items-center justify-center rounded-xl border border-dashed border-white/10 text-[11px] font-semibold tracking-wider text-zinc-600 uppercase">
-                        Arraste para cá
+                        <span className="sm:hidden">Nenhum negócio nesta etapa</span>
+                        <span className="max-sm:hidden">Arraste para cá</span>
                       </div>
                     )}
                     {columnOpps.map((opp) => (
@@ -743,12 +823,14 @@ const CRM: React.FC = () => {
                         info={getOppProposalInfo(opp)}
                         dragging={draggedOpp === opp.id}
                         isSelected={selectedLeadIds.has(opp.id)}
+                        selecting={selectedLeadIds.size > 0}
                         onToggleSelect={handleToggleSelectLead}
                         onDragStart={(e) => {
                           setDraggedOpp(opp.id);
                           e.dataTransfer.effectAllowed = "move";
                         }}
                         onClick={() => setSelectedId(opp.id)}
+                        onStage={(status) => handleSaveEdit(opp.id, { status })}
                       />
                     ))}
                   </div>
@@ -757,6 +839,7 @@ const CRM: React.FC = () => {
             })}
           </div>
         </div>
+        </>
       ) : (
         <OppTable 
           opps={filtered} 
@@ -922,12 +1005,12 @@ function CrmNotice({ title, text, action, onAction, disabled, role }: { title: s
 
 function Metric({ label, value, sub, accent, icon, title }: { label: string; value: string; sub: string; accent?: boolean; icon?: React.ReactNode; title?: string }) {
   return (
-    <div title={title} className="rounded-2xl bg-zinc-900/50 p-4 ring-1 ring-white/5 backdrop-blur-sm">
+    <div title={title} className="rounded-2xl bg-zinc-900/50 p-4 ring-1 ring-white/5 backdrop-blur-sm max-sm:px-3 max-sm:py-2.5">
       <p className="flex items-center gap-1.5 text-[10px] font-bold tracking-wider text-zinc-500 uppercase">
         {icon}
         {label}
       </p>
-      <p className={cx("tnum mt-1 truncate font-display text-xl font-bold sm:text-2xl", accent ? "text-lime-300" : "text-white")}>{value}</p>
+      <p className={cx("tnum truncate font-display text-lg font-bold sm:mt-1 sm:text-2xl", accent ? "text-lime-300" : "text-white")}>{value}</p>
       <p className="mt-0.5 truncate text-[11px] text-zinc-500">{sub}</p>
     </div>
   );
@@ -982,17 +1065,22 @@ function OppCard({
   info,
   dragging,
   isSelected,
+  selecting,
   onToggleSelect,
   onDragStart,
   onClick,
+  onStage,
 }: {
   opp: Opportunity;
   info?: { proposal: OppProposal; count: number; views: ProposalView[] };
   dragging: boolean;
   isSelected?: boolean;
+  /** Há seleção em andamento: no celular, a caixa só aparece nesse caso. */
+  selecting: boolean;
   onToggleSelect?: (id: string, e: React.MouseEvent) => void;
   onDragStart: (e: React.DragEvent) => void;
   onClick: () => void;
+  onStage: (status: string) => void;
 }) {
   const score = leadScore(opp, info?.views.length ?? 0);
   const lost = opp.status === "Perdido";
@@ -1024,7 +1112,8 @@ function OppCard({
               onToggleSelect?.(opp.id, e);
             }}
             className={cx(
-              "mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-all cursor-pointer",
+              "mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-all cursor-pointer max-sm:h-6 max-sm:w-6",
+              !selecting && "max-sm:hidden",
               isSelected
                 ? "bg-lime-500 border-lime-400 text-zinc-950 shadow-sm shadow-lime-500/50 opacity-100"
                 : "border-zinc-700 bg-zinc-800/80 text-transparent opacity-60 sm:opacity-0 sm:group-hover:opacity-100 hover:border-lime-500"
@@ -1062,27 +1151,67 @@ function OppCard({
 
       <ProposalLine info={info} />
 
-      <div className="mt-2.5 flex items-center justify-between border-t border-white/5 pt-2.5">
-        <div className="flex items-center gap-1.5">
+      {isOpenDeal(opp) && <NextStepLine opp={opp} />}
+
+      <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-white/5 pt-2.5">
+        <div className="flex items-center gap-1.5 max-sm:hidden">
           <div className="h-1.5 w-14 overflow-hidden rounded-full bg-white/5" title={`Score ${score}`}>
             <div className="h-full rounded-full" style={{ width: `${score}%`, background: score >= 75 ? "#fb923c" : score >= 50 ? "#facc15" : "#60a5fa" }} />
           </div>
           <span className="text-[10px] font-semibold text-zinc-500">{score}</span>
         </div>
+        <select
+          aria-label={`Etapa de ${opp.title}`}
+          value={stageOf(opp)}
+          onClick={(e) => e.stopPropagation()}
+          onChange={(e) => onStage(e.target.value)}
+          className="h-11 min-w-0 flex-1 rounded-lg bg-black/30 px-3 text-sm font-semibold text-zinc-200 ring-1 ring-white/10 outline-none focus:ring-2 focus:ring-lime-400 sm:hidden"
+        >
+          {OPPORTUNITY_STAGES.map((s) => (
+            <option key={s.id} value={s.id}>
+              {s.name}
+            </option>
+          ))}
+        </select>
         {opp.phone && (
-          <a
-            href={whatsappUrl(opp.phone, `Olá ${(opp.title ?? "").split(" ")[0] || "Cliente"}! Aqui é da Quark Energia.`)}
-            target="_blank"
-            rel="noreferrer"
-            onClick={(e) => e.stopPropagation()}
-            className="flex items-center gap-1 rounded-lg bg-emerald-500/10 px-2 py-1 text-[11px] font-semibold text-emerald-300 transition hover:bg-emerald-500 hover:text-white"
-            title={`WhatsApp ${formatPhone(opp.phone)}`}
-          >
-            <MessageCircle size={12} /> WhatsApp
-          </a>
+          <div className="flex shrink-0 items-center gap-2">
+            <a
+              href={`tel:${onlyDigits(opp.phone)}`}
+              onClick={(e) => e.stopPropagation()}
+              className="grid h-11 w-11 place-items-center rounded-lg bg-white/5 text-zinc-200 ring-1 ring-white/10 sm:hidden"
+              aria-label={`Ligar para ${opp.title}`}
+            >
+              <Phone size={18} />
+            </a>
+            <a
+              href={whatsappUrl(opp.phone, `Olá ${(opp.title ?? "").split(" ")[0] || "Cliente"}! Aqui é da Quark Energia.`)}
+              target="_blank"
+              rel="noreferrer"
+              onClick={(e) => e.stopPropagation()}
+              className="flex items-center justify-center gap-1 rounded-lg bg-emerald-500/10 px-2 py-1 text-[11px] font-semibold text-emerald-300 transition hover:bg-emerald-500 hover:text-white max-sm:h-11 max-sm:w-11"
+              title={`WhatsApp ${formatPhone(opp.phone)}`}
+              aria-label={`WhatsApp de ${opp.title}`}
+            >
+              <MessageCircle className="h-[18px] w-[18px] sm:h-3 sm:w-3" /> <span className="max-sm:hidden">WhatsApp</span>
+            </a>
+          </div>
         )}
       </div>
     </div>
+  );
+}
+
+function NextStepLine({ opp }: { opp: Opportunity }) {
+  const late = isLate(opp);
+  return (
+    <p className={cx("mt-2 flex items-center gap-1.5 text-xs", late ? "font-semibold text-red-300" : opp.next_action_date ? "text-zinc-300" : "text-zinc-500")}>
+      <CalendarClock className="h-3.5 w-3.5 shrink-0" />
+      <span className="truncate">
+        {opp.next_action_date
+          ? `${late ? "Atrasado desde " : ""}${formatDateOnlyBR(opp.next_action_date)}${opp.next_action_text ? ` · ${opp.next_action_text}` : ""}`
+          : opp.next_action_text || "Sem próximo passo"}
+      </span>
+    </p>
   );
 }
 
@@ -1106,7 +1235,7 @@ function OppTable({
 
   return (
     <div className="custom-scrollbar flex-1 overflow-auto rounded-2xl bg-zinc-900/40 ring-1 ring-white/5">
-      <table className="w-full min-w-[860px] text-left text-sm">
+      <table className="w-full min-w-[1040px] text-left text-sm">
         <thead className="sticky top-0 z-10 bg-zinc-950/95 text-[10px] font-bold tracking-wider text-zinc-500 uppercase backdrop-blur">
           <tr>
             <th className="w-12 px-3 py-3 text-center">
@@ -1129,6 +1258,7 @@ function OppTable({
             <th className="px-3 py-3">Etapa</th>
             <th className="px-3 py-3">Conta / sistema</th>
             <th className="px-3 py-3">Proposta</th>
+            <th className="px-3 py-3">Próximo passo</th>
             <th className="px-4 py-3 text-right">Valor</th>
           </tr>
         </thead>
@@ -1189,6 +1319,7 @@ function OppTable({
                     <span className="text-zinc-600">—</span>
                   )}
                 </td>
+                <td className="max-w-52 px-3 py-3">{isOpenDeal(o) ? <NextStepLine opp={o} /> : <span className="text-xs text-zinc-600">—</span>}</td>
                 <td className="tnum px-4 py-3 text-right font-semibold text-lime-300">{o.amount ? brl(o.amount, 0) : "—"}</td>
               </tr>
             );

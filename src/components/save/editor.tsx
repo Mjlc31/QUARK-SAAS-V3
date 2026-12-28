@@ -44,7 +44,7 @@ export function SaveEditor({ proposal, initialLeadId }: { proposal?: Proposal; i
 
   const draftKey = proposal?.id ? `quark_draft_save_${proposal.id}` : "quark_draft_save_new";
 
-  const { data: leads } = useCrmLeads();
+  const { data: leads, error: leadsError } = useCrmLeads();
   const [showNewLead, setShowNewLead] = useState(false);
   const lead = findLead(leads, leadId) ?? null;
 
@@ -425,6 +425,7 @@ export function SaveEditor({ proposal, initialLeadId }: { proposal?: Proposal; i
               <Field label="Cliente *">
                 <LeadPicker
                   leads={leads ?? []}
+                  failed={!!leadsError}
                   value={leadId}
                   onChange={(id) => {
                     setLeadId(id);
@@ -509,7 +510,7 @@ export function SaveEditor({ proposal, initialLeadId }: { proposal?: Proposal; i
                         key={m}
                         type="button"
                         onClick={() => set("distanceM", m)}
-                        className={cx("h-8 rounded-lg px-2.5 text-xs font-semibold ring-1", inputs.distanceM === m ? "bg-lime-400 text-zinc-950 ring-lime-400" : "bg-zinc-900 text-zinc-300 ring-white/10 hover:ring-white/20")}
+                        className={cx("h-8 rounded-lg px-2.5 text-xs font-semibold ring-1 max-sm:h-11", inputs.distanceM === m ? "bg-lime-400 text-zinc-950 ring-lime-400" : "bg-zinc-900 text-zinc-300 ring-white/10 hover:ring-white/20")}
                       >
                         {m} m
                       </button>

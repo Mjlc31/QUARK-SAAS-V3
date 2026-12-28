@@ -3,6 +3,7 @@ import { Headphones, Plus, MessageSquare, X, Send, ArrowLeft, Clock, AlertCircle
 import { motion, AnimatePresence } from 'framer-motion';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../../lib/supabaseClient';
+import { confirmWrite } from '../../lib/db';
 import { usePortal } from '../../contexts/PortalContext';
 import { NaoEnviado } from '../../components/portal/NaoEnviado';
 import { lerLista, mesmoPedido, removerDaLista } from '../../lib/portalPendentes';
@@ -49,7 +50,7 @@ const PortalTickets: React.FC = () => {
           if (isUuid) {
             const { data: remoteTickets, error } = await supabase
               .from('support_tickets')
-              .select('*')
+              .select('*, ticket_messages(sender_type, message, created_at)')
               .eq('client_id', clientId)
               .order('created_at', { ascending: false });
             if (error) throw error;
@@ -72,7 +73,7 @@ const PortalTickets: React.FC = () => {
                     subject: t.subject,
                     category: t.category ? (t.category.charAt(0).toUpperCase() + t.category.slice(1)) : 'Suporte',
                     priority: t.priority ? (t.priority.charAt(0).toUpperCase() + t.priority.slice(1)) : 'Normal',
-                    status: t.status === 'resolvido' ? 'Resolvido' : 'Aberto',
+                    status: t.status === 'resolvido' || t.status === 'fechado' ? 'Resolvido' : 'Aberto',
                     date: new Date(t.created_at).toLocaleDateString('pt-BR', { day: 'numeric', month: 'short', year: 'numeric' }),
                     messages: [
                       {
@@ -80,6 +81,13 @@ const PortalTickets: React.FC = () => {
                         text: t.description || 'Chamado registrado pelo portal.',
                         time: new Date(t.created_at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
                       },
+                      ...[...(t.ticket_messages || [])]
+                        .sort((a: any, b: any) => a.created_at.localeCompare(b.created_at))
+                        .map((m: any) => ({
+                          sender: m.sender_type,
+                          text: m.message,
+                          time: new Date(m.created_at).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }),
+                        })),
                     ],
                   });
                 }
@@ -107,31 +115,16 @@ const PortalTickets: React.FC = () => {
     'Vistoria & Homologação': 'homologacao',
   };
 
-  /** Envia e só devolve o chamado quando o servidor confirma que gravou (201 com o id). */
+  /** Grava direto no banco (as rotas /api/tickets não existem em produção) e só devolve o chamado confirmado. */
   const enviarChamado = async (dados: { subject: string; description: string; category: string; priority: string }) => {
-    const isUuid = (val?: string | null) => typeof val === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val);
-    const abort = new AbortController();
-    const timer = setTimeout(() => abort.abort(), 15000);
+    if (!client?.id) return null;
     try {
-      const res = await fetch('/api/tickets', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: abort.signal,
-        body: JSON.stringify({
-          ...dados,
-          client_id: isUuid(client?.id) ? client?.id : null,
-          client_name: client?.name || 'Cliente Portal',
-          client_email: client?.email || null,
-          client_phone: client?.phone || null,
-        }),
-      });
-      const body = await res.json();
-      return res.status === 201 && body?.success && body.ticket?.id ? body.ticket : null;
+      return await confirmWrite(
+        supabase.from('support_tickets').insert({ ...dados, status: 'aberto', client_id: client.id, client_name: client.name }).select(),
+      );
     } catch (err) {
       console.warn('[PortalTickets] Chamado não enviado:', err);
       return null;
-    } finally {
-      clearTimeout(timer);
     }
   };
 
@@ -195,12 +188,8 @@ const PortalTickets: React.FC = () => {
     setReplyFailed(null);
     let ok = false;
     try {
-      const res = await fetch(`/api/tickets/${backendTicketId}/messages`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: text, sender_type: 'client', sender_id: client?.id || null }),
-      });
-      ok = res.ok && (await res.json())?.success === true;
+      await confirmWrite(supabase.from('ticket_messages').insert({ ticket_id: backendTicketId, sender_type: 'client', message: text }).select());
+      ok = true;
     } catch (err) {
       console.warn('[PortalTickets] Mensagem não enviada:', err);
     }

@@ -1,7 +1,7 @@
 import { useLive } from "./live";
 import type { ConnectionType } from "./pricing";
 import { supabase } from "./supabaseClient";
-import { SAMPLE_CLIENTS } from "../hooks/useClients";
+import { withTimeout } from "./db";
 
 /** Cliente do CRM (tabela `client_portal_users` ou `opportunities`) no formato usado pelos editores de orçamento. */
 export interface CrmLead {
@@ -87,8 +87,6 @@ export function mapClientUser(c: Record<string, any>): CrmLead {
   };
 }
 
-export const FALLBACK_LEADS: CrmLead[] = [];
-
 export function saveQuickLead(lead: CrmLead) {
   try {
     const raw = localStorage.getItem("quark_leads");
@@ -125,12 +123,6 @@ export function getLocalLeadById(id: string | null | undefined): CrmLead | null 
       const found = parsed.find((o: any) => o.id === id);
       if (found) return mapOpportunity(found);
     }
-    // 4. Busca em SAMPLE_CLIENTS
-    const foundSample = SAMPLE_CLIENTS.find(s => s.id === id);
-    if (foundSample) return mapClientUser(foundSample);
-    // 5. Busca em FALLBACK_LEADS
-    const foundFallback = FALLBACK_LEADS.find(f => f.id === id);
-    if (foundFallback) return foundFallback;
   } catch (_) {}
   return null;
 }
@@ -138,42 +130,16 @@ export function getLocalLeadById(id: string | null | undefined): CrmLead | null 
 export function useCrmLeads() {
   return useLive(
     async () => {
-      let clientsData: any[] = [];
-      let oppsData: any[] = [];
-
-      try {
-        const timeoutPromise = new Promise<never>((_, rej) => setTimeout(() => rej(new Error('timeout')), 4000));
-        const [clientsRes, oppsRes] = await Promise.race([
-          Promise.allSettled([
-            supabase.from("client_portal_users").select("*").is("deleted_at", null).order("name", { ascending: true }).limit(1000),
-            supabase.from("opportunities").select("*").is("deleted_at", null).order("created_at", { ascending: false }).limit(1000)
-          ]),
-          timeoutPromise
-        ]);
-
-        if (clientsRes.status === "fulfilled" && clientsRes.value.data && clientsRes.value.data.length > 0) {
-          clientsData = clientsRes.value.data;
-        }
-
-        if (oppsRes.status === "fulfilled" && oppsRes.value.data && oppsRes.value.data.length > 0) {
-          oppsData = oppsRes.value.data;
-        }
-      } catch (e) {
-        // Continua com fallbacks
-      }
-
-      // Se clientes remotos vazios, tenta buscar do backend
-      if (clientsData.length === 0) {
-        try {
-          const res = await fetch('/api/clients');
-          if (res.ok) {
-            const json = await res.json();
-            if (json.success && Array.isArray(json.clients)) {
-              clientsData = json.clients.filter((c: any) => !c.deleted_at);
-            }
-          }
-        } catch (_) {}
-      }
+      const [clientsRes, oppsRes] = await withTimeout(
+        Promise.all([
+          supabase.from("client_portal_users").select("*").is("deleted_at", null).order("name", { ascending: true }).limit(1000),
+          supabase.from("opportunities").select("*").is("deleted_at", null).order("created_at", { ascending: false }).limit(1000),
+        ]),
+        10_000,
+      ).catch((e: Error) => [{ data: null, error: e }, { data: null, error: e }] as const);
+      const failure = clientsRes.error ?? oppsRes.error;
+      const clientsData: any[] = clientsRes.data ?? [];
+      const oppsData: any[] = oppsRes.data ?? [];
 
       // Cache local de clientes do portal
       let localClients: any[] = [];
@@ -188,19 +154,6 @@ export function useCrmLeads() {
         const cached = localStorage.getItem("quark_opportunities");
         if (cached) localOpps = JSON.parse(cached);
       } catch (_) {}
-
-      // Fallback para API de oportunidades do backend
-      if (oppsData.length === 0 && localOpps.length === 0) {
-        try {
-          const res = await fetch('/api/opportunities');
-          if (res.ok) {
-            const json = await res.json();
-            if (json.success && Array.isArray(json.opportunities)) {
-              localOpps = json.opportunities;
-            }
-          }
-        } catch (_) {}
-      }
 
       // Montagem do mapa unificado: um lead por chave (CPF ou nome); duplicados viram aliases,
       // assim a lista não repete o cliente e ?lead=opp_... continua resolvendo via findLead.
@@ -279,16 +232,8 @@ export function useCrmLeads() {
         }
       } catch (_) {}
 
-      // Fallback final caso tudo esteja completamente vazio
-      if (leadsMap.size === 0) {
-        for (const s of SAMPLE_CLIENTS) {
-          const m = mapClientUser(s);
-          leadsMap.set(m.id, m);
-        }
-        for (const f of FALLBACK_LEADS) {
-          if (!leadsMap.has(f.id)) leadsMap.set(f.id, f);
-        }
-      }
+      // Banco fora e nada guardado neste aparelho: erro, nunca pessoa inventada.
+      if (failure && leadsMap.size === 0) throw new Error(failure.message);
 
       const list = Array.from(leadsMap.values());
       // Ordenação estritamente alfabética A-Z

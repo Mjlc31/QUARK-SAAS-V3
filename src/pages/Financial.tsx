@@ -856,6 +856,14 @@ const Financial: React.FC = () => {
                                 </div>
                                 <span className="text-xs text-slate-600 border border-white/5 rounded-lg px-2 py-1">{filtered.length} lançamentos</span>
                             </div>
+                            <p className="text-sm text-slate-400">
+                                Regime de caixa: soma os lançamentos do Financeiro pela data em que o dinheiro entrou ou saiu. Venda ganha no CRM que ainda não foi recebida não aparece aqui.
+                            </p>
+                            {filtered.length > 0 && !dre.depSal && !dre.depAlq && !dre.depSof && (
+                                <p role="note" className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-100">
+                                    Nenhum salário, aluguel ou software lançado neste período. O lucro líquido abaixo está maior do que o real até essas despesas entrarem.
+                                </p>
+                            )}
 
                             <div className="space-y-1">
                                 <SectionHeader title="1. Receita Bruta" k="receitas" count={filtered.filter(t => t.type === 'receita').length} />

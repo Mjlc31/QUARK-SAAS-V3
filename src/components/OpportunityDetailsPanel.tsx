@@ -153,10 +153,10 @@ export const OpportunityDetailsPanel: React.FC<Props> = ({ opportunity: o, stage
               ))}
             </div>
             <div className="flex shrink-0 items-center gap-1 rounded-xl bg-black/40 p-1 ring-1 ring-white/5">
-              <button onClick={() => onDelete(o.id)} className="grid h-9 w-9 place-items-center rounded-lg text-zinc-500 transition hover:bg-red-500/10 hover:text-red-400" title="Excluir" aria-label="Excluir">
+              <button onClick={() => onDelete(o.id)} className="grid h-11 w-11 place-items-center rounded-lg sm:h-9 sm:w-9 text-zinc-500 transition hover:bg-red-500/10 hover:text-red-400" title="Excluir" aria-label="Excluir">
                 <Trash2 size={16} />
               </button>
-              <button onClick={onClose} className="grid h-9 w-9 place-items-center rounded-lg text-zinc-400 transition hover:bg-white/10 hover:text-white" title="Fechar (Esc)" aria-label="Fechar">
+              <button onClick={onClose} className="grid h-11 w-11 place-items-center rounded-lg sm:h-9 sm:w-9 text-zinc-400 transition hover:bg-white/10 hover:text-white" title="Fechar (Esc)" aria-label="Fechar">
                 <X size={18} />
               </button>
             </div>
@@ -185,19 +185,19 @@ export const OpportunityDetailsPanel: React.FC<Props> = ({ opportunity: o, stage
 
           <div className="relative mt-4 flex flex-wrap gap-2">
             {o.phone && (
-              <a href={whatsappUrl(o.phone, `Olá ${o.title.split(" ")[0]}! Aqui é da Quark Energia.`)} target="_blank" rel="noreferrer" className="flex h-9 items-center gap-2 rounded-xl bg-emerald-500/15 px-3.5 text-sm font-semibold text-emerald-300 ring-1 ring-emerald-500/25 transition hover:bg-emerald-500 hover:text-white">
+              <a href={whatsappUrl(o.phone, `Olá ${o.title.split(" ")[0]}! Aqui é da Quark Energia.`)} target="_blank" rel="noreferrer" className="flex h-11 items-center gap-2 rounded-xl sm:h-9 bg-emerald-500/15 px-3.5 text-sm font-semibold text-emerald-300 ring-1 ring-emerald-500/25 transition hover:bg-emerald-500 hover:text-white">
                 <MessageCircle size={15} /> WhatsApp
               </a>
             )}
             {o.phone && (
-              <a href={`tel:${o.phone}`} className="flex h-9 items-center gap-2 rounded-xl bg-white/5 px-3.5 text-sm font-semibold text-zinc-300 ring-1 ring-white/10 transition hover:text-white">
+              <a href={`tel:${o.phone}`} className="flex h-11 items-center gap-2 rounded-xl sm:h-9 bg-white/5 px-3.5 text-sm font-semibold text-zinc-300 ring-1 ring-white/10 transition hover:text-white">
                 <Phone size={15} /> Ligar
               </a>
             )}
-            <button onClick={() => newQuote("solar")} className="flex h-9 items-center gap-2 rounded-xl bg-lime-400 px-3.5 text-sm font-semibold text-zinc-950 transition hover:bg-lime-300">
+            <button onClick={() => newQuote("solar")} className="flex h-11 items-center gap-2 rounded-xl sm:h-9 bg-lime-400 px-3.5 text-sm font-semibold text-zinc-950 transition hover:bg-lime-300">
               <Plus size={15} /> Orçamento solar
             </button>
-            <button onClick={() => newQuote("save")} className="flex h-9 items-center gap-2 rounded-xl bg-white/5 px-3.5 text-sm font-semibold text-zinc-300 ring-1 ring-white/10 transition hover:text-white">
+            <button onClick={() => newQuote("save")} className="flex h-11 items-center gap-2 rounded-xl sm:h-9 bg-white/5 px-3.5 text-sm font-semibold text-zinc-300 ring-1 ring-white/10 transition hover:text-white">
               <Plus size={15} /> Orçamento S.A.V.E
             </button>
           </div>
@@ -346,13 +346,13 @@ export const OpportunityDetailsPanel: React.FC<Props> = ({ opportunity: o, stage
                       <div className="flex gap-1.5">
                         <button
                           onClick={() => navigator.clipboard.writeText(url).then(() => toast.success("Link copiado"))}
-                          className="grid h-8 w-8 place-items-center rounded-lg bg-white/5 text-zinc-300 hover:text-white"
+                          className="grid h-11 w-11 place-items-center rounded-lg bg-white/5 sm:h-8 sm:w-8 text-zinc-300 hover:text-white"
                           title="Copiar link do cliente"
                           aria-label="Copiar link"
                         >
                           <Copy size={14} />
                         </button>
-                        <Link to={`/propostas/${p.id}`} className="flex h-8 items-center gap-1.5 rounded-lg bg-white/5 px-2.5 text-xs font-semibold text-zinc-200 hover:text-white">
+                        <Link to={`/propostas/${p.id}`} className="flex h-11 items-center gap-1.5 rounded-lg bg-white/5 sm:h-8 px-2.5 text-xs font-semibold text-zinc-200 hover:text-white">
                           <ExternalLink size={13} /> Abrir
                         </Link>
                       </div>
@@ -381,7 +381,7 @@ export const OpportunityDetailsPanel: React.FC<Props> = ({ opportunity: o, stage
                         const msg = `Olá ${o.title.split(" ")[0]}! Para prepararmos sua proposta, responda este questionário rápido (2 min): ${window.location.origin}/anamnese`;
                         window.open(whatsappUrl(o.phone, msg), "_blank");
                       }}
-                      className="mt-4 inline-flex h-9 items-center gap-2 rounded-xl bg-lime-400 px-4 text-sm font-semibold text-zinc-950 hover:bg-lime-300"
+                      className="mt-4 inline-flex h-11 items-center gap-2 rounded-xl bg-lime-400 px-4 text-sm font-semibold text-zinc-950 hover:bg-lime-300"
                     >
                       <Send size={14} /> Enviar pelo WhatsApp
                     </button>

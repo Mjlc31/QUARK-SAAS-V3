@@ -1,9 +1,9 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '../lib/supabaseClient';
+import { confirmWrite, readRows, withTimeout } from '../lib/db';
 import type { ProjectTrackingPhase, ProjectPhase } from '../types';
 
-export const withTimeout = <T,>(p: PromiseLike<T>, ms = 2500): Promise<T> =>
-  Promise.race([Promise.resolve(p), new Promise<never>((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
+export { withTimeout };
 
 export interface PhaseInfo {
   id: ProjectPhase;
@@ -137,8 +137,6 @@ export function buildClientTrackingPhases(
     } as ProjectTrackingPhase;
   });
 }
-
-export const SAMPLE_ACTIVE_TRACKINGS: any[] = [];
 
 export function useProjectTracking(projectId: string) {
   return useQuery({
@@ -333,104 +331,51 @@ export function useSetClientPhase() {
 export function useAdvancePhase() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async ({ 
-      currentPhaseId, 
-      projectId, 
-      nextPhase, 
-      nextPhaseLabel,
-      clientId,
-      notes
-    }: { 
-      currentPhaseId: string; 
-      projectId?: string; 
-      nextPhase: ProjectPhase; 
+    mutationFn: async ({ tracking, nextPhase, nextPhaseLabel, notes }: {
+      tracking: { id: string; client_id?: string | null; opportunity_id?: string | null; user_id?: string | null };
+      nextPhase: ProjectPhase;
       nextPhaseLabel: string;
-      clientId?: string;
       notes?: string;
-    }) => {
-      if (clientId) {
-        const updated = buildClientTrackingPhases(clientId, nextPhase, notes);
-        try {
-          localStorage.setItem(`quark_client_tracking_${clientId}`, JSON.stringify(updated));
-        } catch {}
-
-        let persisted = false;
-        const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(clientId);
-
-        try {
-          const res = await withTimeout(
-            fetch(`/api/portal/project/${encodeURIComponent(clientId)}/advance`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ nextPhase, nextPhaseLabel, notes }),
-            }),
-            4000
-          );
-          if (res.ok) persisted = true;
-        } catch {}
-
-        if (isUuid) {
-          const { data: rpcRes, error: rpcErr } = await withTimeout(
-            supabase.rpc('set_client_tracking_phase', {
-              p_client_id: clientId,
-              p_phase: nextPhase,
-              p_phase_label: nextPhaseLabel,
-              p_notes: notes || null,
-            }),
-            8000
-          );
-          if (!rpcErr && rpcRes) {
-            persisted = true;
-            return rpcRes as ProjectTrackingPhase;
-          }
-          if (!persisted && rpcErr) throw new Error(rpcErr.message);
-        }
-
-        if (persisted) return updated.find(p => p.is_current) as ProjectTrackingPhase;
+    }): Promise<void> => {
+      if (tracking.client_id) {
+        const { data, error } = await withTimeout(
+          supabase.rpc('set_client_tracking_phase', {
+            p_client_id: tracking.client_id,
+            p_phase: nextPhase,
+            p_phase_label: nextPhaseLabel,
+            p_notes: notes || null,
+          }),
+          8000,
+        );
+        if (error || !data) throw new Error(error?.message || 'O banco não confirmou a mudança.');
+        return;
       }
 
+      // Obra sem cliente do portal: abre a etapa nova antes de fechar a atual, para a obra nunca sumir do quadro.
       const now = new Date().toISOString();
+      const opened = await confirmWrite<ProjectTrackingPhase>(
+        supabase
+          .from('project_tracking')
+          .insert({
+            opportunity_id: tracking.opportunity_id ?? null,
+            user_id: tracking.user_id ?? null,
+            phase: nextPhase,
+            phase_label: nextPhaseLabel,
+            started_at: now,
+            is_current: true,
+            notes: notes || null,
+          })
+          .select(),
+      );
       try {
-        await withTimeout(
-          supabase.from('project_tracking').update({ completed_at: now, is_current: false }).eq('id', currentPhaseId),
-          1000
-        );
-
-        const { data: newPhase } = await withTimeout(
-          supabase
-            .from('project_tracking')
-            .insert({
-              project_id: projectId || null,
-              phase: nextPhase,
-              phase_label: nextPhaseLabel,
-              started_at: now,
-              is_current: true,
-              notes: notes || null,
-            })
-            .select()
-            .single(),
-          1000
-        );
-
-        if (newPhase) return newPhase as ProjectTrackingPhase;
-      } catch {}
-
-      return {
-        id: `trk_${Date.now()}`,
-        phase: nextPhase,
-        phase_label: nextPhaseLabel,
-        started_at: now,
-        is_current: true,
-        notes: notes || null,
-      } as ProjectTrackingPhase;
+        await confirmWrite(supabase.from('project_tracking').update({ completed_at: now, is_current: false }).eq('id', tracking.id).select());
+      } catch (err) {
+        await supabase.from('project_tracking').update({ deleted_at: now, is_current: false }).eq('id', opened.id);
+        throw err;
+      }
     },
-    onSuccess: (_, variables) => {
-      if (variables.projectId) {
-        queryClient.invalidateQueries({ queryKey: ['project_tracking', variables.projectId] });
-      }
-      if (variables.clientId) {
-        queryClient.invalidateQueries({ queryKey: ['client_project_tracking', variables.clientId] });
-      }
+    onSuccess: (_, { tracking }) => {
+      if (tracking.client_id) queryClient.invalidateQueries({ queryKey: ['client_project_tracking', tracking.client_id] });
       queryClient.invalidateQueries({ queryKey: ['project_tracking'] });
       queryClient.invalidateQueries({ queryKey: ['clients'] });
     },
@@ -440,66 +385,35 @@ export function useAdvancePhase() {
 export function useActiveProjectsTracking() {
   return useQuery({
     queryKey: ['project_tracking', 'active'],
-    placeholderData: () => {
-      try {
-        const cached = localStorage.getItem('quark_trackings_cache');
-        if (cached) {
-          const list = JSON.parse(cached);
-          if (Array.isArray(list) && list.length > 0) return list;
-        }
-      } catch {}
-      return undefined;
-    },
     queryFn: async () => {
-      try {
-        const { data: userAuth } = await withTimeout(supabase.auth.getUser(), 4000).catch(() => ({ data: { user: null } }));
-        const userEmail = (userAuth?.user?.email || '').toLowerCase().trim();
-        const userRole = (userAuth?.user?.user_metadata?.role || '').toLowerCase().trim();
-        const isPartnerAdmin = 
-          userEmail === 'arthurmoraesp12@gmail.com' || 
-          userEmail === 'ctt.andersonalves@gmail.com' ||
-          userRole === 'admin' ||
-          userEmail.includes('admin');
+      const { data: userAuth } = await withTimeout(supabase.auth.getUser(), 4000).catch(() => ({ data: { user: null } }));
+      const userEmail = (userAuth?.user?.email || '').toLowerCase().trim();
+      const userRole = (userAuth?.user?.user_metadata?.role || '').toLowerCase().trim();
+      const isPartnerAdmin = 
+        userEmail === 'arthurmoraesp12@gmail.com' || 
+        userEmail === 'ctt.andersonalves@gmail.com' ||
+        userRole === 'admin' ||
+        userEmail.includes('admin');
 
-        let query = supabase
-          .from('project_tracking')
-          .select(`
-            *,
-            client:client_portal_users (
-              id, name, phone, system_size_kw
-            ),
-            opportunities (
-              id, title, client_name, system_power, amount, status, phone, email
-            )
-          `)
-          .eq('is_current', true)
-          .is('deleted_at', null);
+      let query = supabase
+        .from('project_tracking')
+        .select(`
+          *,
+          client:client_portal_users (
+            id, name, phone, system_size_kw
+          ),
+          opportunities (
+            id, title, client_name, system_power, amount, status, phone, email
+          )
+        `)
+        .eq('is_current', true)
+        .is('deleted_at', null);
 
-        if (!isPartnerAdmin && userAuth?.user?.id) {
-          query = query.eq('user_id', userAuth.user.id);
-        }
-
-        const { data, error } = await withTimeout(query, 8000);
-        if (!error && Array.isArray(data)) {
-          if (data.length > 0) {
-            localStorage.setItem('quark_trackings_cache', JSON.stringify(data));
-            return data;
-          }
-          return data;
-        }
-      } catch (err) {
-        console.warn('[useAllProjectTracking] Falha ao consultar Supabase:', err);
+      if (!isPartnerAdmin && userAuth?.user?.id) {
+        query = query.eq('user_id', userAuth.user.id);
       }
 
-      try {
-        const cached = localStorage.getItem('quark_trackings_cache');
-        if (cached) {
-          const list = JSON.parse(cached);
-          if (Array.isArray(list) && list.length > 0) return list;
-        }
-      } catch {}
-
-      return SAMPLE_ACTIVE_TRACKINGS;
+      return readRows<any>(query);
     },
   });
 }

@@ -16,7 +16,12 @@ import {
   Globe,
   Trash2
 } from 'lucide-react';
-import { useMaintenance, useMaintenanceStats, useCreateMaintenance, useUpdateMaintenance, useDeleteMaintenance } from '../hooks/useMaintenance';
+import {
+  useMaintenance, useCreateMaintenance, useUpdateMaintenance, useDeleteMaintenance, useRecoverMaintenance,
+  monthStats, strandedServices, forgetStrandedServices,
+} from '../hooks/useMaintenance';
+import { UpcomingMaintenance } from '../components/maintenance/UpcomingMaintenance';
+import { LoadError } from '../components/LoadError';
 import { useCrmLeads } from '../lib/crm-leads';
 import { MaintenanceService, MaintenanceServiceStatus, MaintenanceServiceType } from '../types';
 import toast from 'react-hot-toast';
@@ -24,7 +29,7 @@ import toast from 'react-hot-toast';
 const getServiceOriginBadge = (service: MaintenanceService) => {
   const notesLower = (service.notes || '').toLowerCase();
   const isPointsRedemption = notesLower.includes('resgate de pontos') || notesLower.includes('quark points');
-  const isPortal = isPointsRedemption || service.client_id != null || notesLower.includes('portal');
+  const isPortal = isPointsRedemption || notesLower.includes('portal');
 
   if (isPointsRedemption) {
     return {
@@ -45,34 +50,41 @@ const getServiceOriginBadge = (service: MaintenanceService) => {
   return null;
 };
 
+const EMPTY_FORM = {
+  client_name: '',
+  client_id: undefined as string | undefined,
+  service_type: 'manutencao' as MaintenanceServiceType,
+  scheduled_date: '',
+  price: 0,
+  cost: 0,
+  technician: '',
+  notes: '',
+};
+const sameName = (a: string, b: string) => a.toLowerCase().trim() === b.toLowerCase().trim();
+const today = () => new Date().toLocaleDateString('en-CA');
+
 const Maintenance: React.FC = () => {
-  const { data: services, isLoading } = useMaintenance();
-  const { data: stats } = useMaintenanceStats();
+  const { data: services = [], isLoading, isError, refetch } = useMaintenance();
+  const stats = monthStats(services, today().slice(0, 7));
   const createService = useCreateMaintenance();
   const updateService = useUpdateMaintenance();
   const deleteService = useDeleteMaintenance();
+  const recover = useRecoverMaintenance();
+  const [, setForgotten] = useState(false);
+  const stranded = isLoading || isError ? [] : strandedServices(services);
 
   const [viewMode, setViewMode] = useState<'kanban' | 'table'>('kanban');
   const [searchTerm, setSearchTerm] = useState('');
   const [filterStatus, setFilterStatus] = useState<MaintenanceServiceStatus | 'all'>('all');
   const [isModalOpen, setIsModalOpen] = useState(false);
   const { data: crmLeads = [] } = useCrmLeads();
-  const [formData, setFormData] = useState({
-    client_name: '',
-    client_id: '' as string | undefined,
-    service_type: 'manutencao' as MaintenanceServiceType,
-    scheduled_date: '',
-    price: 0,
-    cost: 0,
-    technician: '',
-    notes: ''
-  });
+  const [formData, setFormData] = useState(EMPTY_FORM);
 
   const MONTHLY_REVENUE_GOAL = 10000;
   const MONTHLY_SERVICE_GOAL = 20;
 
-  const currentRevenue = stats?.revenueThisMonth || 0;
-  const currentServices = stats?.completedThisMonth || 0;
+  const currentRevenue = stats.revenueThisMonth || 0;
+  const currentServices = stats.completedThisMonth || 0;
   
   const revenueProgress = Math.min((currentRevenue / MONTHLY_REVENUE_GOAL) * 100, 100);
   const serviceProgress = Math.min((currentServices / MONTHLY_SERVICE_GOAL) * 100, 100);
@@ -97,41 +109,58 @@ const Maintenance: React.FC = () => {
     }
   };
 
-  const filteredServices = services?.filter(s => {
-    const matchesSearch = s.client_name?.toLowerCase().includes(searchTerm.toLowerCase());
+  const filteredServices = services.filter(s => {
+    const matchesSearch = (s.client_name ?? '').toLowerCase().includes(searchTerm.toLowerCase());
     const matchesStatus = filterStatus === 'all' || s.status === filterStatus;
     return matchesSearch && matchesStatus;
-  }) || [];
+  });
 
   const kanbanColumns: MaintenanceServiceStatus[] = ['pendente', 'agendado', 'em_campo', 'concluido'];
 
+  const openForm = (preset: Partial<typeof EMPTY_FORM> = {}) => {
+    setFormData({ ...EMPTY_FORM, ...preset });
+    setIsModalOpen(true);
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const matchedLead = (crmLeads ?? []).find(l => l.name.toLowerCase().trim() === formData.client_name.toLowerCase().trim());
-    await createService.mutateAsync({
-      service_type: formData.service_type,
-      status: 'pendente',
-      scheduled_date: formData.scheduled_date,
-      price: formData.price,
-      cost: formData.cost,
-      technician: formData.technician,
-      notes: formData.notes,
-      client_name: formData.client_name,
-      client_id: formData.client_id || matchedLead?.id,
-      before_photos: [],
-      after_photos: []
-    } as any);
-    setIsModalOpen(false);
-    setFormData({
-      client_name: '',
-      client_id: undefined,
-      service_type: 'manutencao',
-      scheduled_date: '',
-      price: 0,
-      cost: 0,
-      technician: '',
-      notes: ''
-    });
+    // Só cliente do portal: o id de uma oportunidade do CRM não serve em client_id.
+    const client = (crmLeads ?? []).find((l) => l.isClient && sameName(l.name, formData.client_name));
+    try {
+      await createService.mutateAsync({ ...formData, client_id: formData.client_id ?? client?.id });
+      setIsModalOpen(false);
+      toast.success('Serviço salvo.');
+    } catch {
+      toast.error('O serviço não foi salvo. Confira a conexão e tente de novo.');
+    }
+  };
+
+  const handleComplete = async (service: MaintenanceService) => {
+    try {
+      await updateService.mutateAsync({ id: service.id, status: 'concluido', completed_date: today() });
+      toast.success('Ordem de serviço concluída!');
+    } catch {
+      toast.error('A ordem de serviço não foi concluída. Tente de novo.');
+    }
+  };
+
+  const handleDelete = async (service: MaintenanceService) => {
+    if (!confirm(`Deseja realmente excluir a OS de ${service.client_name || 'cliente sem nome'}?`)) return;
+    try {
+      await deleteService.mutateAsync(service.id);
+      toast.success('Serviço excluído.');
+    } catch {
+      toast.error('O serviço não foi excluído. Tente de novo.');
+    }
+  };
+
+  const handleRecover = async () => {
+    try {
+      await recover.mutateAsync(stranded);
+      toast.success('Serviços enviados para o sistema.');
+    } catch {
+      toast.error('Não foi possível enviar agora. Eles continuam guardados neste aparelho.');
+    }
   };
 
   const fmt = (v: number) => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(v);
@@ -148,53 +177,82 @@ const Maintenance: React.FC = () => {
           <p className="text-slate-400 text-sm mt-1">Receita Recorrente</p>
         </div>
         <button 
-          onClick={() => setIsModalOpen(true)}
+          onClick={() => openForm()}
           className="btn-primary px-5 py-2.5 rounded-xl flex items-center gap-2"
         >
           <Plus size={18} /> Novo Serviço
         </button>
       </div>
 
+      {stranded.length > 0 && (
+        <div role="status" className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-100">
+          <p>
+            {stranded.length === 1 ? 'Um serviço cadastrado neste aparelho nunca chegou' : `${stranded.length} serviços cadastrados neste aparelho nunca chegaram`} ao sistema:{' '}
+            {stranded.map((s) => s.client_name || 'sem nome').join(', ')}.
+          </p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <button onClick={handleRecover} disabled={recover.isPending} className="min-h-11 rounded-xl bg-amber-400 px-4 font-bold text-zinc-950 disabled:opacity-50">
+              {recover.isPending ? 'Enviando…' : 'Enviar para o sistema'}
+            </button>
+            <button
+              onClick={() => {
+                if (!confirm('Descartar os serviços guardados só neste aparelho? Não dá para desfazer.')) return;
+                forgetStrandedServices();
+                setForgotten(true);
+              }}
+              className="min-h-11 rounded-xl px-4 font-semibold text-amber-200"
+            >
+              Descartar
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* KPIs */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="glass-panel p-5 rounded-2xl">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+        <div className="glass-panel p-4 sm:p-5 rounded-2xl">
           <div className="flex justify-between items-start mb-2">
             <p className="text-xs text-slate-500 font-bold uppercase tracking-wider">Serviços do Mês</p>
             <Wrench size={16} className="text-lime-400" />
           </div>
-          <p className="text-2xl font-bold font-mono text-white mb-2">{currentServices} <span className="text-sm text-slate-500 font-sans">/ 20</span></p>
+          <p className="text-xl sm:text-2xl font-bold font-mono text-white mb-2">{currentServices} <span className="text-sm text-slate-500 font-sans">/ 20</span></p>
           <div className="h-1.5 bg-zinc-800 rounded-full overflow-hidden">
             <div className="h-full bg-lime-500 transition-all duration-1000" style={{ width: `${serviceProgress}%` }} />
           </div>
         </div>
         
-        <div className="glass-panel p-5 rounded-2xl">
+        <div className="glass-panel p-4 sm:p-5 rounded-2xl">
           <div className="flex justify-between items-start mb-2">
             <p className="text-xs text-slate-500 font-bold uppercase tracking-wider">Faturamento do Mês</p>
             <DollarSign size={16} className="text-lime-400" />
           </div>
-          <p className="text-2xl font-bold font-mono text-white mb-2">{fmt(currentRevenue)} <span className="text-sm text-slate-500 font-sans">/ 10k</span></p>
+          <p className="text-xl sm:text-2xl font-bold font-mono text-white mb-2">{fmt(currentRevenue)} <span className="text-sm text-slate-500 font-sans">/ 10k</span></p>
           <div className="h-1.5 bg-zinc-800 rounded-full overflow-hidden">
             <div className="h-full bg-lime-500 transition-all duration-1000" style={{ width: `${revenueProgress}%` }} />
           </div>
         </div>
 
-        <div className="glass-panel p-5 rounded-2xl">
+        <div className="glass-panel p-4 sm:p-5 rounded-2xl">
           <div className="flex justify-between items-start mb-2">
             <p className="text-xs text-slate-500 font-bold uppercase tracking-wider">Lucro Líquido</p>
             <TrendingUp size={16} className="text-blue-400" />
           </div>
-          <p className="text-2xl font-bold font-mono text-blue-400 mt-1">{fmt(stats?.profitThisMonth || 0)}</p>
+          <p className="text-xl sm:text-2xl font-bold font-mono text-blue-400 mt-1">{fmt(stats.profitThisMonth || 0)}</p>
         </div>
 
-        <div className="glass-panel p-5 rounded-2xl">
+        <div className="glass-panel p-4 sm:p-5 rounded-2xl">
           <div className="flex justify-between items-start mb-2">
             <p className="text-xs text-slate-500 font-bold uppercase tracking-wider">Margem Média</p>
             <Percent size={16} className="text-lime-400" />
           </div>
-          <p className="text-2xl font-bold font-mono text-lime-400 mt-1">{(stats?.avgProfitPerService || 0).toFixed(1)}%</p>
+          <p className="text-xl sm:text-2xl font-bold font-mono text-lime-400 mt-1">{(stats.avgProfitPerService || 0).toFixed(1)}%</p>
         </div>
       </div>
+
+      <UpcomingMaintenance
+        services={services}
+        onSchedule={(c) => openForm({ client_id: c.client_id ?? undefined, client_name: c.client_name, scheduled_date: c.date })}
+      />
 
       {/* Filters & View Toggle */}
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
@@ -239,8 +297,10 @@ const Maintenance: React.FC = () => {
       </div>
 
       {/* Content */}
-      {isLoading ? (
-        <div className="grid grid-cols-4 gap-4">
+      {isError ? (
+        <LoadError what="os serviços" onRetry={refetch} />
+      ) : isLoading ? (
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
           {[1,2,3,4].map(i => <div key={i} className="h-64 rounded-2xl bg-white/5 animate-pulse" />)}
         </div>
       ) : viewMode === 'kanban' ? (
@@ -257,7 +317,7 @@ const Maintenance: React.FC = () => {
                 {filteredServices.filter(s => s.status === status).map(service => {
                   const originBadge = getServiceOriginBadge(service);
                   return (
-                    <div key={service.id} className="glass-panel p-4 rounded-xl cursor-pointer hover:border-lime-500/30 transition-all">
+                    <div key={service.id} className="glass-panel p-4 rounded-xl ">
                       <div className="flex justify-between items-start mb-2">
                         <div>
                           <p className="font-bold text-white text-sm truncate">{service.client_name}</p>
@@ -282,21 +342,15 @@ const Maintenance: React.FC = () => {
                           <div className="flex items-center gap-2 mt-1">
                             {service.status !== 'concluido' && (
                               <button 
-                                onClick={(e) => { e.stopPropagation(); updateService.mutate({ id: service.id, status: 'concluido' }); toast.success('Ordem de serviço concluída!'); }}
-                                className="text-[10px] text-lime-400 hover:text-lime-300 flex items-center gap-1 font-bold uppercase cursor-pointer"
+                                onClick={() => handleComplete(service)}
+                                className="min-h-11 sm:min-h-0 text-xs text-lime-400 hover:text-lime-300 flex items-center gap-1 font-bold cursor-pointer"
                               >
                                 <Check size={10} /> Concluir
                               </button>
                             )}
                             <button 
-                              onClick={(e) => { 
-                                e.stopPropagation(); 
-                                if (confirm(`Deseja realmente excluir a OS de ${service.client_name}?`)) {
-                                  deleteService.mutate(service.id);
-                                  toast.success('Serviço excluído com sucesso.');
-                                }
-                              }}
-                              className="text-[10px] text-red-400 hover:text-red-300 flex items-center gap-1 font-bold uppercase cursor-pointer"
+                              onClick={() => handleDelete(service)}
+                              className="min-h-11 sm:min-h-0 text-xs text-red-400 hover:text-red-300 flex items-center gap-1 font-bold cursor-pointer"
                               title="Excluir serviço"
                             >
                               <Trash2 size={10} /> Excluir
@@ -360,7 +414,7 @@ const Maintenance: React.FC = () => {
                         <div className="flex items-center justify-end gap-1.5">
                           {service.status !== 'concluido' && (
                             <button 
-                              onClick={() => { updateService.mutate({ id: service.id, status: 'concluido' }); toast.success('Ordem de serviço concluída!'); }}
+                              onClick={() => handleComplete(service)}
                               className="p-1.5 rounded-lg bg-lime-500/10 text-lime-400 hover:bg-lime-500/20 transition-colors inline-flex cursor-pointer"
                               title="Marcar como Concluído"
                             >
@@ -368,12 +422,7 @@ const Maintenance: React.FC = () => {
                             </button>
                           )}
                           <button 
-                            onClick={() => {
-                              if (confirm(`Deseja realmente excluir o serviço de ${service.client_name}?`)) {
-                                deleteService.mutate(service.id);
-                                toast.success('Serviço excluído.');
-                              }
-                            }}
+                            onClick={() => handleDelete(service)}
                             className="p-1.5 rounded-lg bg-red-500/10 text-red-400 hover:bg-red-500/20 transition-colors inline-flex cursor-pointer"
                             title="Excluir Serviço"
                           >
@@ -393,10 +442,10 @@ const Maintenance: React.FC = () => {
       {/* Modal */}
       {isModalOpen && (
         <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="glass-panel w-full max-w-lg rounded-2xl border border-white/10">
+          <div className="glass-panel max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-2xl border border-white/10">
             <div className="flex justify-between items-center p-6 border-b border-white/5">
               <h3 className="text-xl font-bold text-white">Novo Serviço</h3>
-              <button onClick={() => setIsModalOpen(false)} className="text-slate-500 hover:text-white">
+              <button onClick={() => setIsModalOpen(false)} aria-label="Fechar" className="grid h-11 w-11 place-items-center text-slate-500 hover:text-white">
                 <X size={20} />
               </button>
             </div>
@@ -409,15 +458,7 @@ const Maintenance: React.FC = () => {
                   list="maintenance-clients-datalist"
                   placeholder="Selecione ou digite o nome do cliente..."
                   value={formData.client_name}
-                  onChange={e => {
-                    const name = e.target.value;
-                    const match = (crmLeads ?? []).find(l => l.name.toLowerCase().trim() === name.toLowerCase().trim());
-                    setFormData({
-                      ...formData, 
-                      client_name: name,
-                      client_id: match ? match.id : formData.client_id
-                    });
-                  }}
+                  onChange={e => setFormData({ ...formData, client_name: e.target.value, client_id: undefined })}
                   className="w-full bg-zinc-900 border border-white/10 rounded-xl px-4 py-2.5 text-white outline-none focus:border-lime-500"
                 />
                 <datalist id="maintenance-clients-datalist">
@@ -464,7 +505,7 @@ const Maintenance: React.FC = () => {
                 <div>
                   <label className="block text-xs font-bold text-slate-500 uppercase mb-2">Custo Estimado</label>
                   <input 
-                    required
+                    min={0}
                     type="number" 
                     value={formData.cost || ''}
                     onChange={e => setFormData({...formData, cost: Number(e.target.value)})}

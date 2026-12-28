@@ -1,6 +1,6 @@
 "use client";
 
-import { Calculator, Download, PlugZap, Copy, FileText, MoreHorizontal, Search, Trash2, Building2, TrendingUp, Wallet, Trophy, ArrowUpRight } from "lucide-react";
+import { Calculator, Download, PlugZap, Copy, FileText, MessageCircle, MoreHorizontal, Search, Trash2, Building2, TrendingUp, Wallet, Trophy, ArrowUpRight } from "lucide-react";
 import { SettingsModal } from "../components/proposal/SettingsModal";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
@@ -8,7 +8,8 @@ import { toast } from "react-hot-toast";
 import { Badge, Button, Card, Empty, Input, PageHeader, Segmented, Skeleton, cx } from "@/components/ui";
 import { PRODUCTS, PROPOSAL_STATUS, productOf } from "@/lib/constants";
 import { proposalSummary } from "@/lib/proposal-summary";
-import { formatDate, formatDateTime } from "@/lib/format";
+import { formatDate, formatDateTime, whatsappUrl } from "@/lib/format";
+import { LoadError } from "@/components/LoadError";
 import { must, useLive } from "@/lib/live";
 import { brl, fmtNum } from "@/lib/pricing";
 import { downloadCsv, today } from "@/lib/csv";
@@ -51,7 +52,7 @@ function Proposals() {
       .catch(() => {});
   }, []);
 
-  const { data: rawData, loading: liveLoading } = useLive(
+  const { data: rawData, loading: liveLoading, error, reload } = useLive(
     async () => {
       // Última alteração primeiro: orçamento editado agora sobe para o topo
       let rawProposals: any[] = [];
@@ -71,10 +72,8 @@ function Proposals() {
       } catch (_) {}
 
       if (rawProposals.length === 0) {
-        try {
-          const res = await supabase().from("proposals").select("*").is("deleted_at", null).order("updated_at", { ascending: false }).limit(100);
-          if (res?.data) rawProposals = res.data;
-        } catch (_) {}
+        // Falha vira erro na tela; lista vazia só quando o banco respondeu vazio.
+        rawProposals = must(await supabase().from("proposals").select("*").is("deleted_at", null).order("updated_at", { ascending: false }).limit(100)) ?? [];
       }
       const proposals = filterRealProposals(rawProposals);
       // Garante que o orçamento editado mais recentemente fique rigorosamente no topo
@@ -133,7 +132,8 @@ function Proposals() {
     () =>
       scoped.filter(
         (p) =>
-          (filter === "todas" || p.status === filter) &&
+          // O status "visualizada" nunca é gravado: quem diz que o cliente viu são os acessos ao link.
+          (filter === "todas" || (filter === "visualizada" ? !!(p as { views?: ProposalView[] }).views?.length : p.status === filter)) &&
           `${p.number} ${p.lead?.name ?? ""} ${p.client_name ?? ""} ${(p as any).data?.lead?.name ?? ""} ${p.title ?? ""} ${p.lead?.city ?? ""}`.toLowerCase().includes(q.toLowerCase()),
       ),
     [scoped, q, filter],
@@ -177,27 +177,28 @@ function Proposals() {
         actions={
           <>
             
-            <Button variant="secondary" onClick={() => setShowSettings(true)}>
-              <Building2 className="h-4 w-4" /> Configurações
+            <Button variant="secondary" onClick={() => setShowSettings(true)} aria-label="Configurações">
+              <Building2 className="h-4 w-4" /> <span className="hidden sm:inline">Configurações</span>
             </Button>
             {product !== "save" && (
               <Link to="/propostas/nova">
 
                 <Button variant="sun">
-                  <Calculator className="h-4 w-4" /> Orçamento solar
+                  <Calculator className="h-4 w-4" /> <span className="hidden sm:inline">Orçamento</span> Solar
                 </Button>
               </Link>
             )}
             {product !== "solar" && (
               <Link to="/propostas/nova?tipo=save">
                 <Button>
-                  <PlugZap className="h-4 w-4" /> Orçamento S.A.V.E
+                  <PlugZap className="h-4 w-4" /> <span className="hidden sm:inline">Orçamento</span> S.A.V.E
                 </Button>
               </Link>
             )}
             <Button
               variant="secondary"
               title="Baixar planilha (Excel) com as propostas filtradas"
+              aria-label="Exportar"
               onClick={() =>
                 downloadCsv(
                   `propostas-${today()}.csv`,
@@ -224,7 +225,9 @@ function Proposals() {
           </>
         }
       />
-      <Mantra seed={17} />
+      <div className="hidden sm:block">
+        <Mantra seed={17} />
+      </div>
 
       <Segmented<"todos" | Product>
         className="mb-4"
@@ -241,7 +244,7 @@ function Proposals() {
       />
 
       {/* ─── Stats Cards ─── */}
-      <div className="mb-5 grid grid-cols-1 gap-3 sm:grid-cols-3">
+      <div className="mb-4 grid grid-cols-3 gap-2 sm:mb-5 sm:gap-3">
         <StatCard
           icon={<Wallet className="h-5 w-5" />}
           label="Em aberto"
@@ -273,7 +276,7 @@ function Proposals() {
       </div>
 
       {/* ─── Search + Filter ─── */}
-      <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-center">
+      <div className="mb-4 flex flex-col gap-3 sm:mb-6 sm:flex-row sm:items-center sm:gap-4">
         <div className="group relative flex-1">
           <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-zinc-500 transition-colors group-focus-within:text-white" />
           <Input 
@@ -299,8 +302,16 @@ function Proposals() {
       </div>
 
       {/* ─── Proposals List ─── */}
+      {error && data && (
+        <p role="alert" className="mb-3 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-100">
+          Não foi possível atualizar agora. Esta é a última lista que chegou a este aparelho.{" "}
+          <button onClick={() => reload()} className="font-bold underline">Tentar de novo</button>
+        </p>
+      )}
       <Card>
-        {loading ? (
+        {error && !data ? (
+          <LoadError what="as propostas" onRetry={reload} />
+        ) : loading ? (
           <div className="grid gap-3 p-5">
             {[0, 1, 2, 3].map((i) => (
               <Skeleton key={i} className="h-14" />
@@ -354,11 +365,11 @@ function StatCard({
   accent?: boolean;
 }) {
   return (
-    <Card className={cx("group relative overflow-hidden border p-5 transition-all duration-300 hover:shadow-lg hover:-translate-y-0.5", borderColor)}>
+    <Card className={cx("group relative overflow-hidden border p-3 transition-all sm:p-5 duration-300 hover:shadow-lg hover:-translate-y-0.5", borderColor)}>
       {/* Gradient background */}
       <div className={cx("absolute inset-0 bg-gradient-to-br opacity-50 transition-opacity duration-300 group-hover:opacity-80", gradient)} />
       <div className="relative">
-        <div className="flex items-center justify-between">
+        <div className="hidden items-center justify-between sm:flex">
           <div className={cx("grid h-9 w-9 place-items-center rounded-xl bg-zinc-800/50", iconColor)}>
             {icon}
           </div>
@@ -369,9 +380,9 @@ function StatCard({
             </div>
           )}
         </div>
-        <p className="mt-3 text-xs font-semibold tracking-wide text-zinc-400 uppercase">{label}</p>
-        <p className={cx("tnum mt-1 font-display text-2xl font-bold tracking-tight", accent && "text-sun-gradient")}>{value}</p>
-        <p className="mt-0.5 text-xs text-zinc-500">{sub}</p>
+        <p className="truncate text-xs font-semibold text-zinc-400 sm:mt-3">{label}</p>
+        <p className={cx("tnum mt-1 font-display text-[15px] font-bold tracking-tight sm:text-2xl", accent && "text-sun-gradient")}>{value}</p>
+        <p className="mt-0.5 truncate text-xs text-zinc-500 max-sm:hidden">{sub}</p>
       </div>
     </Card>
   );
@@ -403,9 +414,21 @@ function ProposalRow({ p, idx, onDuplicate, onDelete }: { p: Proposal; idx: numb
     .join("")
     .toUpperCase();
 
+  const badges = (
+    <>
+      <Badge className={PROPOSAL_STATUS[p.status || "rascunho"]?.cls}>{PROPOSAL_STATUS[p.status || "rascunho"]?.label}</Badge>
+      {productOf(p.inputs) === "save" && <Badge className={PRODUCTS.save?.cls}>⚡ S.A.V.E</Badge>}
+    </>
+  );
+  const profit = (
+    <span className={cx("tnum text-xs font-medium", Number(p.profit_value) < 0 ? "text-rose-500" : "text-emerald-500")}>
+      {Number(p.profit_value) >= 0 ? "+" : ""}{brl(p.profit_value, 0)} lucro
+    </span>
+  );
+
   return (
     <li
-      className="group relative flex items-center gap-4 px-5 py-4 transition-all duration-200 hover:bg-zinc-800/60 first:rounded-t-2xl last:rounded-b-2xl before:absolute before:inset-y-0 before:left-0 before:w-1 before:bg-violet-500 before:opacity-0 hover:before:opacity-100 before:transition-all"
+      className="group relative flex items-center gap-2 px-3 py-3 transition-all sm:gap-4 sm:px-5 sm:py-4 duration-200 hover:bg-zinc-800/60 first:rounded-t-2xl last:rounded-b-2xl before:absolute before:inset-y-0 before:left-0 before:w-1 before:bg-violet-500 before:opacity-0 hover:before:opacity-100 before:transition-all"
       style={{ animationDelay: `${Math.min(idx * 40, 300)}ms` }}
     >
       <Link to={`/propostas/${p.id}`} className="absolute inset-0" aria-label={`Abrir orçamento ${p.number}`} />
@@ -418,27 +441,39 @@ function ProposalRow({ p, idx, onDuplicate, onDelete }: { p: Proposal; idx: numb
         <div className="flex items-center gap-2">
           <span className="tnum mr-1 text-[11px] font-bold text-zinc-500 sm:hidden">#{p.number}</span>
           <p className="truncate font-semibold text-white">{clientName}</p>
-          <Badge className={PROPOSAL_STATUS[p.status || "rascunho"]?.cls}>{PROPOSAL_STATUS[p.status || "rascunho"]?.label}</Badge>
-          {productOf(p.inputs) === "save" && <Badge className={PRODUCTS.save?.cls}>⚡ S.A.V.E</Badge>}
-          {p.status !== "rascunho" && (
-            <span className="hidden sm:inline-flex">
-              <ViewStatus id={p.id} />
-            </span>
-          )}
+          <span className="hidden shrink-0 items-center gap-2 sm:flex">
+            {badges}
+            {p.status !== "rascunho" && <ViewStatus id={p.id} />}
+          </span>
         </div>
-        <p className="mt-0.5 truncate text-[13px] text-zinc-400">
+        {/* No celular o nome fica com a linha inteira; valor e status descem. */}
+        <p className="tnum mt-0.5 text-sm font-bold sm:hidden">{brl(p.final_price)} {profit}</p>
+        <div className="mt-1 flex items-center gap-2 sm:mt-0.5">
+          <span className="flex shrink-0 items-center gap-1 sm:hidden">{badges}</span>
+          <p className="truncate text-[13px] text-zinc-400">
           <span className="hidden sm:inline tnum text-zinc-500 font-medium">#{p.number} · </span>
           {proposalSummary(p)} · {p.updated_at && p.updated_at.slice(0, 16) !== p.created_at?.slice(0, 16)
             ? `atualizada ${formatDateTime(p.updated_at)}`
             : formatDate(p.created_at)}
-        </p>
+          </p>
+        </div>
       </div>
-      <div className="text-right">
+      <div className="hidden text-right sm:block">
         <p className="tnum font-display text-base font-bold tracking-tight">{brl(p.final_price)}</p>
-        <p className={cx("tnum text-xs font-medium", Number(p.profit_value) < 0 ? "text-rose-500" : "text-emerald-500")}>
-          {Number(p.profit_value) >= 0 ? "+" : ""}{brl(p.profit_value, 0)} lucro
-        </p>
+        <p>{profit}</p>
       </div>
+      {p.public_token && p.status !== "rascunho" && p.lead?.phone && (
+        <a
+          href={whatsappUrl(p.lead.phone, `Olá, ${clientName.split(" ")[0]}! Aqui é da Quark Energia ☀️ Esta é a sua proposta: ${window.location.origin}/p/${p.public_token}`)}
+          target="_blank"
+          rel="noreferrer"
+          className="relative z-[1] grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-emerald-500/10 text-emerald-300 transition hover:bg-emerald-500/20 sm:h-9 sm:w-9"
+          aria-label={`Enviar proposta ${p.number} pelo WhatsApp`}
+          title="Enviar pelo WhatsApp"
+        >
+          <MessageCircle className="h-[18px] w-[18px]" />
+        </a>
+      )}
       <RowMenu p={p} onDuplicate={onDuplicate} onDelete={onDelete} />
     </li>
   );
@@ -449,7 +484,7 @@ function RowMenu({ p, onDuplicate, onDelete }: { p: Proposal; onDuplicate: () =>
   const [open, setOpen] = useState(false);
   return (
     <div className="relative z-10">
-      <button onClick={() => setOpen((o) => !o)} className="grid h-8 w-8 place-items-center rounded-lg text-zinc-500 transition-colors hover:bg-zinc-700 hover:text-zinc-200" aria-label="Ações">
+      <button onClick={() => setOpen((o) => !o)} className="grid h-11 w-9 place-items-center rounded-lg text-zinc-400 transition-colors hover:bg-zinc-700 sm:h-8 sm:w-8 hover:text-zinc-200" aria-label="Ações">
         <MoreHorizontal className="h-4 w-4" />
       </button>
       {open && (
@@ -462,7 +497,7 @@ function RowMenu({ p, onDuplicate, onDelete }: { p: Proposal; onDuplicate: () =>
                 target="_blank"
                 rel="noreferrer"
                 onClick={() => setOpen(false)}
-                className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm text-lime-400 transition-colors hover:bg-zinc-800 hover:text-lime-300"
+                className="flex w-full items-center gap-2 rounded-lg px-3 min-h-11 sm:min-h-0 sm:py-2 text-sm text-lime-400 transition-colors hover:bg-zinc-800 hover:text-lime-300"
               >
                 <ArrowUpRight className="h-4 w-4" /> Ver proposta
               </a>
@@ -475,15 +510,15 @@ function RowMenu({ p, onDuplicate, onDelete }: { p: Proposal; onDuplicate: () =>
                   await navigator.clipboard.writeText(url).catch(() => {});
                   toast.success("Link copiado!");
                 }}
-                className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm text-zinc-200 transition-colors hover:bg-zinc-800 hover:text-white"
+                className="flex w-full items-center gap-2 rounded-lg px-3 min-h-11 sm:min-h-0 sm:py-2 text-sm text-zinc-200 transition-colors hover:bg-zinc-800 hover:text-white"
               >
                 <Copy className="h-4 w-4 text-zinc-400" /> Copiar link
               </button>
             )}
-            <button onClick={() => { setOpen(false); onDuplicate(); }} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm text-zinc-200 transition-colors hover:bg-zinc-800 hover:text-white">
+            <button onClick={() => { setOpen(false); onDuplicate(); }} className="flex w-full items-center gap-2 rounded-lg px-3 min-h-11 sm:min-h-0 sm:py-2 text-sm text-zinc-200 transition-colors hover:bg-zinc-800 hover:text-white">
               <Copy className="h-4 w-4 text-zinc-400" /> Duplicar
             </button>
-            <button onClick={() => { setOpen(false); onDelete(); }} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm text-rose-400 transition-colors hover:bg-rose-500/10 hover:text-rose-300">
+            <button onClick={() => { setOpen(false); onDelete(); }} className="flex w-full items-center gap-2 rounded-lg px-3 min-h-11 sm:min-h-0 sm:py-2 text-sm text-rose-400 transition-colors hover:bg-rose-500/10 hover:text-rose-300">
               <Trash2 className="h-4 w-4" /> Excluir
             </button>
           </div>

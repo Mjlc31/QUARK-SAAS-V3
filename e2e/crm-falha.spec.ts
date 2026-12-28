@@ -189,6 +189,7 @@ test("CRM não carregou: não cadastra, porque um cliente repetido seria regrava
   await expect(page.getByText("Não foi possível carregar o CRM")).toBeVisible();
   await page.getByRole("button", { name: /Nova oportunidade/ }).first().click();
   await page.getByRole("dialog").locator("input").first().fill("Cliente Exemplo");
+  await page.getByRole("dialog").locator("select", { has: page.locator("option", { hasText: "Indicação" }) }).selectOption({ label: "Indicação" });
   await page.getByRole("button", { name: /Salvar|Cadastrar|Criar/ }).last().click();
   await expect(page.getByText(/O CRM ainda não carregou/)).toBeVisible();
   expect(db.inserts).toBe(0);

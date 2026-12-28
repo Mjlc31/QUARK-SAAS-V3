@@ -228,7 +228,7 @@ export function StepNav({ steps }: { steps: { id: string; label: string; done: b
               onClick={() => document.getElementById(s.id)?.scrollIntoView({ behavior: "smooth", block: "start" })}
               aria-current={active === s.id ? "step" : undefined}
               className={cx(
-                "flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3 text-[13px] font-semibold ring-1 transition",
+                "flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3 max-sm:h-11 text-[13px] font-semibold ring-1 transition",
                 active === s.id
                   ? "bg-white text-zinc-950 ring-white"
                   : s.done

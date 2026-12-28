@@ -31,15 +31,18 @@ async function abrir(page: Page, rota: string, guardados: Record<string, unknown
     db.servicos.push({ id: `s${db.inserts.length}`, ...req.postDataJSON() });
     return json(route, 201, {});
   });
-  await page.route(/\/rest\/v1\/support_tickets/, (route) => json(route, 200, db.tickets));
-  await page.route(/\/api\/tickets/, (route) => {
-    if (db.modo === "semrede") return route.abort();
-    // em produção o Express não está publicado: 404 sem JSON
-    if (db.modo === "recusa") return route.fulfill({ status: 404, contentType: "text/plain", body: "Not Found" });
-    const corpo = route.request().postDataJSON();
-    db.tickets.push({ id: "33333333-3333-4333-8333-333333333333", status: "aberto", created_at: new Date().toISOString(), ...corpo });
-    return json(route, 201, { success: true, ticket: db.tickets.at(-1) });
-  });
+  // Chamado e resposta vão direto ao banco: as rotas /api/tickets não existem em produção.
+  for (const tabela of ["support_tickets", "ticket_messages"])
+    await page.route(new RegExp(`/rest/v1/${tabela}`), (route) => {
+      const req = route.request();
+      if (req.method() === "OPTIONS") return json(route, 200, {});
+      if (req.method() !== "POST") return json(route, 200, db.tickets);
+      if (db.modo === "semrede") return route.abort();
+      if (db.modo === "recusa") return json(route, 403, { code: "42501", message: "permission denied for table users" });
+      const linha = { id: "33333333-3333-4333-8333-333333333333", created_at: new Date().toISOString(), ...req.postDataJSON() };
+      if (tabela === "support_tickets") db.tickets.push(linha);
+      return json(route, 201, [linha]);
+    });
   await page.goto(rota);
   return db;
 }
@@ -105,7 +108,7 @@ test("manutenção: histórico que não carrega não vira 'nada enviado' nem 'en
   await expect(page.getByText("R$ 250.00")).toHaveCount(0);
 });
 
-test("chamado: 404 e sem rede mantêm o formulário; 201 confirma", async ({ page }) => {
+test("chamado: recusa e sem rede mantêm o formulário; só o banco confirma", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const db = await abrir(page, "/portal/tickets");
   await page.getByRole("button", { name: "Novo Chamado" }).click();

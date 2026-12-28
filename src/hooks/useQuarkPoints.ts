@@ -1,11 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '../lib/supabaseClient';
-
-const withTimeout = <T,>(p: PromiseLike<T> | Promise<T>, ms = 8000): Promise<T> =>
-  Promise.race([
-    Promise.resolve(p),
-    new Promise<never>((_, rej) => setTimeout(() => rej(new Error('timeout')), ms)),
-  ]);
+import { confirmWrite, withTimeout } from '../lib/db';
 
 export interface QuarkReward {
   id: string;
@@ -228,96 +223,47 @@ export function useReferFriend(clientId?: string | null) {
     mutationFn: async (payload: ReferFriendPayload) => {
       if (!clientId) throw new Error('Cliente não identificado para indicação');
 
-      // 1. Tenta HTTP backend
-      try {
-        const response = await fetch(`/api/portal/points/${clientId}/refer`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-        });
-
-        if (response.ok) {
-          const result = await response.json();
-          if (result.success) return result;
-        }
-      } catch (httpErr) {
-        console.warn('[useReferFriend] Falha no backend HTTP, executando fallback Supabase:', httpErr);
-      }
-
-      // 2. Fallback direto Supabase com timeout generoso
       const cleanPhone = payload.referred_phone.replace(/\D/g, '');
       const leadId = crypto.randomUUID();
-      const referralId = crypto.randomUUID();
-      const nowIso = new Date().toISOString();
+      const city = payload.referred_city || null;
 
-      const newReferral: ClientReferral = {
-        id: referralId,
-        referrer_client_id: clientId,
-        referred_name: payload.referred_name,
-        referred_phone: cleanPhone,
-        referred_city: payload.referred_city || null,
-        status: 'pendente',
-        reward_points: 1000,
-        points_credited: false,
-        notes: payload.notes || 'Indicação enviada pelo portal do cliente',
-        created_at: nowIso,
-      };
+      // O lead vem primeiro: a indicação aponta para ele, e é ele que aparece no CRM da equipe.
+      const { error } = await withTimeout(
+        Promise.resolve(
+          supabase.from('leads').insert({
+            id: leadId,
+            data: {
+              name: `Indicação: ${payload.referred_name}`,
+              phone: cleanPhone,
+              city: city ?? '',
+              origin: 'indicacao_portal',
+              status: 'Novo',
+              referrer_client_id: clientId,
+              notes: payload.notes || 'Indicação enviada pelo portal do cliente',
+              createdAt: new Date().toISOString(),
+            },
+          }),
+        ),
+        8000,
+      );
+      if (error) throw new Error(error.message);
 
-      // Salva localmente
-      try {
-        const cachedRefs = localStorage.getItem(`quark_client_referrals_${clientId}`);
-        const list = cachedRefs ? JSON.parse(cachedRefs) : [];
-        localStorage.setItem(`quark_client_referrals_${clientId}`, JSON.stringify([newReferral, ...list]));
-      } catch (e) {}
-
-      try {
-        await withTimeout(
-          Promise.resolve(
-            supabase.from('leads').insert({
-              id: leadId,
-              data: {
-                name: `Indicação: ${payload.referred_name}`,
-                phone: cleanPhone,
-                city: payload.referred_city || '',
-                origin: 'indicacao_portal',
-                status: 'Novo',
-                referrer_client_id: clientId,
-                notes: payload.notes || 'Indicação enviada pelo portal do cliente',
-                createdAt: nowIso,
-              },
-            })
-          ),
-          8000
-        );
-
-        const refRes: any = await withTimeout(
-          Promise.resolve(
-            supabase
-              .from('client_referrals')
-              .insert({
-                id: referralId,
-                referrer_client_id: clientId,
-                referred_name: payload.referred_name,
-                referred_phone: cleanPhone,
-                referred_city: payload.referred_city || null,
-                status: 'indicado',
-                reward_points: 1000,
-                points_credited: false,
-                lead_id: leadId,
-                notes: payload.notes || null,
-              })
-              .select()
-              .single()
-          ),
-          8000
-        );
-
-        if (refRes?.data) return { success: true, referral: refRes.data };
-      } catch (dbErr) {
-        console.warn('[useReferFriend] Banco offline ou erro ao salvar indicação:', dbErr);
-      }
-
-      return { success: true, referral: newReferral };
+      return confirmWrite<ClientReferral>(
+        supabase
+          .from('client_referrals')
+          .insert({
+            referrer_client_id: clientId,
+            referred_name: payload.referred_name,
+            referred_phone: cleanPhone,
+            referred_city: city,
+            status: 'indicado',
+            reward_points: 1000,
+            points_credited: false,
+            lead_id: leadId,
+            notes: payload.notes || null,
+          })
+          .select(),
+      );
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['portal-points', clientId] });

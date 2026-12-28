@@ -152,9 +152,9 @@ const PortalEcommerce: React.FC = () => {
       setToastMessage('🎉 Indicação enviada com sucesso! Você ganhará 1.000 pontos assim que o contrato for assinado.');
       setTimeout(() => setToastMessage(null), 5000);
       setActiveTab('referrals');
-    } catch (err: any) {
-      setToastMessage(`❌ Erro ao enviar indicação: ${err.message || 'Tente novamente.'}`);
-      setTimeout(() => setToastMessage(null), 4000);
+    } catch {
+      setToastMessage('❌ A indicação não foi enviada. Tente de novo ou fale com a gente pelo WhatsApp (82) 99424-1835.');
+      setTimeout(() => setToastMessage(null), 8000);
     }
   };
 
