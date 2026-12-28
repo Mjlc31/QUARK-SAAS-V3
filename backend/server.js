@@ -605,6 +605,11 @@ const handlePublicDocument = async (req, res) => {
         p_ua: userAgent,
       });
 
+      // Recusa explícita do banco (já assinado ou versão substituída): não cair no update direto.
+      if (!signErr && signData && !signData.ok) {
+        return res.status(400).json({ ok: false, error: signData.error });
+      }
+
       if (!signErr && signData?.ok) {
         return res.json({ ok: true, completed: !!signData.completed, document_id: signData.document_id, data: signData });
       }

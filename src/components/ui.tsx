@@ -3,7 +3,7 @@
 import clsx, { type ClassValue } from "clsx";
 import { extendTailwindMerge } from "tailwind-merge";
 import { Loader2, X } from "lucide-react";
-import { forwardRef, useEffect, useId, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from "react";
+import { forwardRef, useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { brl, fmtNum } from "@/lib/pricing";
 import { parseNumber } from "@/lib/format";
@@ -304,6 +304,9 @@ export function Skeleton({ className }: { className?: string }) {
 
 /* ------------------------------------------------------------------- Modal */
 
+const modalStack: string[] = [];
+let overflowAntes = "";
+
 export function Modal({
   open,
   onClose,
@@ -322,17 +325,23 @@ export function Modal({
   size?: "md" | "lg";
 }) {
   const id = useId();
+  const close = useRef(onClose);
+  close.current = onClose;
   useEffect(() => {
     if (!open) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    if (!modalStack.length) overflowAntes = document.body.style.overflow;
+    modalStack.push(id);
+    // Com um modal sobre outro (confirmação), Esc fecha só o de cima
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && modalStack[modalStack.length - 1] === id && close.current();
     document.addEventListener("keydown", onKey);
-    const prev = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     return () => {
+      modalStack.splice(modalStack.lastIndexOf(id), 1);
       document.removeEventListener("keydown", onKey);
-      document.body.style.overflow = prev;
+      // Dois modais podem sair juntos, em qualquer ordem: só o último devolve a rolagem
+      if (!modalStack.length) document.body.style.overflow = overflowAntes;
     };
-  }, [open, onClose]);
+  }, [open, id]);
 
   if (!open) return null;
   // Portal: ancestral com transform (ex.: animate-fade-up da página) prende o `fixed` e joga o modal para fora da tela
@@ -353,7 +362,7 @@ export function Modal({
             </h2>
             {subtitle && <p className="mt-0.5 text-sm text-zinc-400">{subtitle}</p>}
           </div>
-          <button onClick={onClose} className="-mr-2 grid h-9 w-9 place-items-center rounded-xl text-zinc-500 hover:bg-zinc-800 hover:text-zinc-200" aria-label="Fechar">
+          <button onClick={onClose} className="-mr-2 grid h-9 w-9 shrink-0 place-items-center max-sm:h-11 max-sm:w-11 rounded-xl text-zinc-500 hover:bg-zinc-800 hover:text-zinc-200" aria-label="Fechar">
             <X className="h-5 w-5" />
           </button>
         </div>

@@ -16,6 +16,7 @@ export function DocumentView({
   signers,
   company,
   hash,
+  semAssinaturas,
 }: {
   kind: DocKind;
   data: DocData;
@@ -23,9 +24,11 @@ export function DocumentView({
   signers?: SignerInfo[];
   company?: { company_name?: string | null; logo_url?: string | null } | null;
   hash?: string | null;
+  /** Não deu para conferir quem assinou: não desenha linhas em branco. */
+  semAssinaturas?: boolean;
 }) {
   const blocks = documentBlocks(kind, data);
-  const list: SignerInfo[] = signers?.length
+  let list: SignerInfo[] = signers?.length
     ? signers
     : signersFor(kind, data).map((s) => ({
         role: s.role,
@@ -33,6 +36,7 @@ export function DocumentView({
         signed_cpf: s.cpf || null,
         signature: s.role === "contratada" && kind === "contrato" ? (data as ContratoData).contractorSignature || "/brand/assinatura.png" : undefined,
       }));
+  if (semAssinaturas) list = [];
   const signed = list.filter((s) => s.signed_at);
   const audit = signed.length > 0 && <AuditTrail signed={signed} hash={hash} />;
 
