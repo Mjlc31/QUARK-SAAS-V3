@@ -15,6 +15,7 @@ import { brl, fmtNum } from "@/lib/pricing";
 import { downloadCsv, today } from "@/lib/csv";
 import { Mantra } from "@/components/app/mantra";
 import { supabase, filterRealProposals } from "@/lib/supabase/client";
+import { acimaDaBarra } from "@/lib/above-bar";
 import { ViewsPill } from "@/components/ProposalViews";
 import { ViewStatus } from "@/components/proposal/ViewStatus";
 import { fetchProposalViews, type ProposalView } from "@/lib/proposal-tracking";
@@ -456,7 +457,7 @@ function RowMenu({ p, onDuplicate, onDelete }: { p: Proposal; onDuplicate: () =>
       {open && (
         <>
           <div className="fixed inset-0 z-10" onClick={() => setOpen(false)} />
-          <div className="animate-fade-scale absolute top-full right-0 z-20 mt-1 w-48 rounded-xl bg-zinc-900 p-1 shadow-2xl shadow-black/40 ring-1 ring-white/10">
+          <div ref={acimaDaBarra} className="animate-fade-scale absolute top-full right-0 z-20 mt-1 w-48 rounded-xl bg-zinc-900 p-1 shadow-2xl shadow-black/40 ring-1 ring-white/10">
             {p.public_token && !canSendProposal(p) && <p className="px-3 py-2 text-xs text-amber-400">{SOLAR_SEND_ERROR}</p>}
             {p.public_token && canSendProposal(p) && (
               <a
