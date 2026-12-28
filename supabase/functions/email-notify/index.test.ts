@@ -4,7 +4,7 @@ import { consumptionBand, type Db, handleRequest, type Lead, newLeadEmail, origi
 
 const lead = (over: Partial<Lead> = {}): Lead => ({
   id: '11111111-1111-1111-1111-111111111111', title: 'Fulana de Teste', city: 'Maceió - AL', source: 'Site - Fatura',
-  amount: 0, avg_bill: 450, consumption_kwh: 500, ...over,
+  avg_bill: 450, consumption_kwh: 500, ...over,
 });
 
 type Sent = { url: string; headers: Record<string, string>; body: Record<string, unknown> };
@@ -30,7 +30,7 @@ function fakeDb(leads: Lead[], claimed = true) {
     from: (table: string) =>
       table === 'email_notifications'
         ? { update: (p: Record<string, unknown>) => (patches.push(p), query(null)) }
-        : query(table === 'opportunities' ? leads : []),
+        : query(leads),
   } as unknown as Db;
   return { db, patches };
 }
@@ -83,16 +83,20 @@ Deno.test('LGPD e injeção: nada de texto livre além de nome e cidade só com 
   for (const bad of ['<script', 'alert', '82999990000', 'mau.exemplo', 'Bcc', 'Rua X']) assert(!all.includes(bad), bad);
   assertStringIncludes(e.text, 'Primeiro nome: não informado');
   assertStringIncludes(e.text, 'Origem: Site');
+  assertStringIncludes(newLeadEmail([lead({ title: 'Ana\nBia', city: 'Maceió\nAL' })], 'https://a').text, 'Cidade: não informada');
   assertStringIncludes(newLeadEmail([lead({ title: "D'Ávila Souza" })], 'https://a').html, 'D&#39;Ávila');
   assert(!newLeadEmail([lead()], 'https://a').text.includes('Teste'), 'sobrenome não vai');
 });
 
 Deno.test('origem e faixa', () => {
-  assertEquals(originOf({ source: null, siteDetails: 'Lead cadastrado via Landing Page (Manutenção). x' }), 'Site - Manutenção');
-  assertEquals(originOf({ source: null, siteDetails: 'Lead cadastrado via Landing Page (Orçamento).' }), 'Site - Orçamento');
-  assertEquals(consumptionBand(lead({ avg_bill: null, source: null, amount: 700 })), 'conta R$ 600 a R$ 1000');
+  for (const source of ['Site - Orçamento', 'Site - Manutenção', 'Site - Fatura', 'Site - Consumo']) {
+    assertStringIncludes(newLeadEmail([lead({ source })], 'https://a').text, `Origem: ${source}`);
+  }
+  assertEquals(originOf({ source: null, title: 'Indicação: Beltrano' }), 'Indicação do portal');
+  assertEquals(originOf({ source: null, title: 'Beltrano' }), 'Site');
+  assertEquals(consumptionBand(lead({ avg_bill: 700 })), 'conta R$ 600 a R$ 1000');
   assertEquals(consumptionBand(lead({ avg_bill: null, consumption_kwh: 5000 })), 'consumo acima de 3000 kWh');
-  assertEquals(consumptionBand(lead({ avg_bill: null, consumption_kwh: null, amount: 9000 })), 'não informado');
+  assertEquals(consumptionBand(lead({ avg_bill: null, consumption_kwh: null })), 'não informado');
 });
 
 Deno.test('Resend fora do ar ou chave ausente: erro fixo, sem dado pessoal, fica para nova tentativa', async () => {
