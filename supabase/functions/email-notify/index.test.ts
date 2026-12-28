@@ -4,7 +4,7 @@ import { consumptionBand, type Db, handleRequest, type Lead, newLeadEmail, origi
 
 const lead = (over: Partial<Lead> = {}): Lead => ({
   id: '11111111-1111-1111-1111-111111111111', title: 'Fulana de Teste', city: 'Maceió - AL', source: 'Site - Fatura',
-  avg_bill: 450, consumption_kwh: 500, ...over,
+  amount: 0, avg_bill: 450, consumption_kwh: 500, ...over,
 });
 
 type Sent = { url: string; headers: Record<string, string>; body: Record<string, unknown> };
@@ -18,7 +18,7 @@ function mockResend(status = 200, reply: unknown = { id: 'x' }) {
   return { calls, restore: () => (globalThis.fetch = real) };
 }
 
-function fakeDb(leads: Lead[], claimed = true) {
+function fakeDb(leads: Lead[], claimed = true, siteRows: unknown[] = []) {
   const patches: Record<string, unknown>[] = [];
   const query = (data: unknown) => {
     const q: Record<string, unknown> = { then: (ok: (v: unknown) => unknown) => Promise.resolve({ data, error: null }).then(ok) };
@@ -30,7 +30,7 @@ function fakeDb(leads: Lead[], claimed = true) {
     from: (table: string) =>
       table === 'email_notifications'
         ? { update: (p: Record<string, unknown>) => (patches.push(p), query(null)) }
-        : query(leads),
+        : query(table === 'leads' ? siteRows : leads),
   } as unknown as Db;
   return { db, patches };
 }
@@ -95,9 +95,29 @@ Deno.test('origem e faixa', () => {
   assertEquals(originOf({ source: null, title: 'Indicação: Beltrano' }), 'Indicação do portal');
   assertEquals(originOf({ source: null, title: 'Beltrano' }), 'Site');
   assertEquals(consumptionBand(lead({ avg_bill: 700 })), 'conta R$ 600 a R$ 1000');
+  // com origem gravada, amount é o valor do negócio, não a conta
+  assertEquals(consumptionBand(lead({ avg_bill: null, consumption_kwh: null, amount: 9000 })), 'não informado');
   assertEquals(consumptionBand(lead({ avg_bill: null, consumption_kwh: 5000 })), 'consumo acima de 3000 kWh');
   assertEquals(consumptionBand(lead({ avg_bill: null, consumption_kwh: null })), 'não informado');
 });
+
+// formato do site no ar: source e avg_bill nulos, conta em amount, respostas no histórico de `leads`
+const legacy = (header: string, service: string, amount: number, expected: string, band: string) => async () => {
+  env();
+  const mock = mockResend();
+  const old = lead({ source: null, avg_bill: null, consumption_kwh: null, amount });
+  const rows = [{ id: old.id, data: { history: [{ details: `Lead cadastrado via Landing Page ${header}.\nServiço: ${service}\nCidade: x` }] } }];
+  try {
+    await processQueue(fakeDb([old], true, rows).db);
+    assertStringIncludes(mock.calls[0].body.text as string, `Origem: ${expected}\n`);
+    assertStringIncludes(mock.calls[0].body.text as string, `Faixa: ${band}\n`);
+  } finally {
+    mock.restore();
+  }
+};
+Deno.test('sem origem: orçamento', legacy('(Orçamento)', 'Orçamento de Usina Solar', 700, 'Site - Orçamento', 'conta R$ 600 a R$ 1000'));
+Deno.test('sem origem: manutenção pelo WizardForm', legacy('(Orçamento)', 'Manutenção ou Limpeza', 0, 'Site - Manutenção', 'não informado'));
+Deno.test('sem origem: MaintenanceForm', legacy('(Manutenção)', 'x', 0, 'Site - Manutenção', 'não informado'));
 
 Deno.test('Resend fora do ar ou chave ausente: erro fixo, sem dado pessoal, fica para nova tentativa', async () => {
   env();

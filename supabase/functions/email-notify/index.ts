@@ -6,16 +6,23 @@ import { createClient } from 'npm:@supabase/supabase-js@2';
 export type Row = { id: string; event: string; entity_id: string; batch_id: string; attempts: number };
 export type Lead = {
   id: string; title: string | null; city: string | null; source: string | null;
-  avg_bill: number | null; consumption_kwh: number | null;
+  amount: number | null; avg_bill: number | null; consumption_kwh: number | null;
+  siteDetails?: string; // sem origem: texto do formulário do site, guardado na tabela leads
 };
 export type Email = { subject: string; html: string; text: string };
 
 // Origem vem de formulário público: só valores conhecidos vão para o e-mail.
 const SOURCES = ['Site - Orçamento', 'Site - Manutenção', 'Site - Fatura', 'Site - Consumo', 'Simulador', 'Captura', 'Anamnese', 'Bio', 'Indicação', 'Instagram', 'Google', 'WhatsApp', 'Site'];
 
-export function originOf(l: Pick<Lead, 'source' | 'title'>): string {
+// Dois formatos de lead: com origem gravada, ou sem origem (formulário antigo do site, que só deixa o histórico).
+export function originOf(l: Pick<Lead, 'source' | 'title' | 'siteDetails'>): string {
   if (l.source) return SOURCES.includes(l.source) ? l.source : 'Site';
-  // indicação feita no portal chega sem origem
+  const d = l.siteDetails ?? '';
+  // o WizardForm antigo usa o cabeçalho de orçamento também no pedido de manutenção: o serviço manda
+  if (d.startsWith('Lead cadastrado via Landing Page')) {
+    const [header, service = ''] = d.split('\n'); // só as duas primeiras linhas: o resto é texto livre
+    return header.includes('(Manutenção)') || service.startsWith('Serviço: Manutenção') ? 'Site - Manutenção' : 'Site - Orçamento';
+  }
   return l.title?.startsWith('Indicação:') ? 'Indicação do portal' : 'Site';
 }
 
@@ -38,8 +45,9 @@ const band = (n: number, limits: number[], fmt: (v: number) => string) => {
   return `${fmt(limits[i - 1])} a ${fmt(limits[i])}`;
 };
 
-export function consumptionBand(l: Pick<Lead, 'avg_bill' | 'consumption_kwh'>): string {
-  const bill = Number(l.avg_bill || 0);
+export function consumptionBand(l: Pick<Lead, 'avg_bill' | 'amount' | 'consumption_kwh' | 'source'>): string {
+  // sem origem, o formulário do site grava o valor da conta em amount (com origem, amount é o valor do negócio)
+  const bill = Number(l.avg_bill || (l.source ? 0 : l.amount) || 0);
   if (bill > 0) return `conta ${band(bill, [300, 600, 1000, 3000], (v) => `R$ ${v}`)}`;
   const kwh = Number(l.consumption_kwh || 0);
   if (kwh > 0) return `consumo ${band(kwh, [300, 600, 1000, 3000], (v) => `${v} kWh`)}`;
@@ -75,11 +83,20 @@ export type Db = ReturnType<typeof createClient>;
 const BUILDERS: Record<string, (db: Db, ids: string[], appUrl: string) => Promise<Email | null>> = {
   async lead_novo(db, ids, appUrl) {
     const { data, error } = await db.from('opportunities')
-      .select('id, title, city, source, avg_bill, consumption_kwh')
+      .select('id, title, city, source, amount, avg_bill, consumption_kwh')
       .in('id', ids).is('deleted_at', null).order('created_at').order('id');
     if (error) throw new Error('leitura');
     const leads = (data ?? []) as Lead[];
     if (!leads.length) return null;
+    const noSource = leads.filter((l) => !l.source).map((l) => l.id);
+    if (noSource.length) {
+      const { data: site, error: siteError } = await db.from('leads').select('id, data').in('id', noSource);
+      if (siteError) throw new Error('leitura');
+      for (const s of (site ?? []) as { id: string; data: { history?: { details?: string }[] } | null }[]) {
+        const lead = leads.find((l) => l.id === s.id);
+        if (lead) lead.siteDetails = String(s.data?.history?.[0]?.details ?? '');
+      }
+    }
     return newLeadEmail(leads, appUrl);
   },
 };
