@@ -14,7 +14,7 @@ def setr(p, mapping, expect=None):
 
 # Qualificação do CONTRATANTE
 p = find('CONTRATANTE:')
-assert p.runs[2].text == 'YULIA AMARAL ALMEIDA'
+assert p.runs[2].text == 'CLIENTE EXEMPLO DA SILVA'
 setr(p, {2:'{cliente_nome}', 3:', inscrit{cliente_o_a} no ', 4:'{cliente_doc_tipo} ', 5:'sob o nº: ',
          6:'{cliente_doc}', 8:'{cliente_domicilio} ', 9:'n', 10:'o', 11:' endereço ', 12:'{cliente_endereco}.'})
 # Objeto

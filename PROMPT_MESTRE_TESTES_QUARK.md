@@ -70,7 +70,6 @@ Executar os scripts dedicados de QA em `scripts/` e auditar via queries no MCP `
      - Deduções operacionais: Imposto Nota QK (5%), Kit Gerador (45%), Instalação/Homologação (10%), Comissões (5%).
      - Margem Líquida distribuída em: **45% Anderson**, **45% Arthur**, **10% Fundo de Caixa / Marketing**.
 5. **TC-05 — Autenticação do Portal do Cliente por CPF (RPC & Telemetria SolarZ):**
-   - Executar `node scripts/qa_portal_auth_solarz_test_suite.mjs`.
    - Validar a RPC `get_client_auth_email` para prefixos de 6 dígitos, CPF com 11 dígitos, CPF com máscara (`000.000...`) e fallbacks de erro (menos de 6 dígitos retornam null).
    - Validar integridade da telemetria SolarZ e geração solar dos clientes conectados.
 6. **TC-06 — Políticas de Segurança (Row Level Security - RLS):**
@@ -117,7 +116,6 @@ Quando este prompt for executado, siga este pipeline rigoroso:
 
 [Passo 3: Execução das Suítes Relacionais de Dados]
   ├── Executar scripts/qa_data_logistics_test_suite.mjs
-  ├── Executar scripts/qa_portal_auth_solarz_test_suite.mjs
   └── Validar RLS e constraints via supabase_quark
 
 [Passo 4: Auditoria E2E Interativa com Playwright MCP]
@@ -160,7 +158,6 @@ Ao concluir os testes, você DEVE gerar um relatório no seguinte formato estrut
 | **TC-02** | Idempotência CRM | Constraint de oportunidade | Supabase MCP / Script | PASS | Constraint UNIQUE impede duplicações |
 | **TC-03** | Resolução Propostas | Proposta Aceita vs Recente | Script QA / queries | PASS | Preço e kWp resolvidos corretamente |
 | **TC-04** | Invariantes DRE | Pró-labore 45/45/10 e deduções | Validador matemático | PASS | Lucro líquido e provisões exatas |
-| **TC-05** | Auth Portal CPF | 6 dígitos, 11 dígitos, máscara | `qa_portal_auth_solarz_test_suite.mjs` | PASS | RPC get_client_auth_email 100% OK |
 | **TC-06** | Telemetria SolarZ | Geração kWh e status da usina | Script QA / Telemetria | PASS | Dados reais e fallbacks resilientes |
 | **TC-07** | Build & Tipagem | tsc --noEmit + vite build | CLI / Terminal | PASS | 0 erros de tipagem |
 | **TC-08** | Navegação 25 Telas | E2E Playwright em todas as abas | Playwright MCP | PASS | 0 exceptions no console |

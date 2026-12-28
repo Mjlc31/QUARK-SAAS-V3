@@ -8,7 +8,7 @@ const ext = require('../lib/extenso');
 const { paragrafos } = require('../lib/texto');
 
 const raiz = path.join(__dirname, '..');
-const yulia = () => JSON.parse(fs.readFileSync(path.join(raiz, 'exemplos/yulia.json'), 'utf8'));
+const exemplo = () => JSON.parse(fs.readFileSync(path.join(raiz, 'exemplos/cliente-exemplo.json'), 'utf8'));
 const empresa = () => JSON.parse(fs.readFileSync(path.join(raiz, 'exemplos/empresa-financiamento.json'), 'utf8'));
 
 test('CPF e CNPJ', () => {
@@ -18,7 +18,7 @@ test('CPF e CNPJ', () => {
   assert.ok(cnpjValido('11222333000181'));
   assert.ok(!cnpjValido('11222333000182'));
   assert.ok(!cnpjValido('00000000000000'));
-  const d = yulia();
+  const d = exemplo();
   d.cliente.documento = '111.444.777-36';
   assert.throws(() => montarCampos(d), (e) => e instanceof ErroValidacao && /CPF inválido/.test(e.message));
   d.cliente.documento = '123';
@@ -26,7 +26,7 @@ test('CPF e CNPJ', () => {
 });
 
 test('soma dos pagamentos tem que bater com o total', () => {
-  const d = yulia();
+  const d = exemplo();
   d.pagamentos[1].valor = 9999.99;
   assert.throws(() => montarCampos(d), (e) => e instanceof ErroValidacao && /somam R\$ 33\.866,99/.test(e.message));
   d.pagamentos.push({ tipo: 'texto', texto: 'saldo combinado à parte' });
@@ -34,30 +34,30 @@ test('soma dos pagamentos tem que bater com o total', () => {
 });
 
 test('campos obrigatórios e pagamentos inválidos viram ErroValidacao', () => {
-  const d = yulia();
+  const d = exemplo();
   delete d.cliente.nome;
   d.cliente.endereco.cep = '123';
   d.pagamentos = [{ tipo: 'pix', valor: 0 }, { tipo: 'cartao', valor: 33867, parcelas: 0 }];
   assert.throws(() => montarCampos(d), (e) => e instanceof ErroValidacao && /cliente\.nome/.test(e.message) && /cep/.test(e.message) && /parcelas/.test(e.message));
-  assert.throws(() => montarCampos({ ...yulia(), pagamentos: [{ tipo: 'cheque', valor: 33867 }] }), ErroValidacao);
+  assert.throws(() => montarCampos({ ...exemplo(), pagamentos: [{ tipo: 'cheque', valor: 33867 }] }), ErroValidacao);
 });
 
 test('inversor no singular e no plural', () => {
-  assert.equal(montarCampos(yulia()).campos.inversor_label, 'Inversor');
+  assert.equal(montarCampos(exemplo()).campos.inversor_label, 'Inversor');
   const { campos } = montarCampos(empresa());
   assert.equal(campos.inversor_label, 'Inversores');
   assert.equal(campos.qtd_inversores_extenso, 'dois');
 });
 
 test('PF × PJ e gênero', () => {
-  const pf = montarCampos(yulia()).campos;
+  const pf = montarCampos(exemplo()).campos;
   assert.equal(pf.cliente_doc_tipo, 'CPF');
   assert.equal(pf.cliente_o_a, 'a');
   assert.equal(pf.cliente_domicilio, 'residente e domiciliada');
-  const m = yulia();
+  const m = exemplo();
   m.cliente.genero = 'm';
   assert.equal(montarCampos(m).campos.cliente_domicilio, 'residente e domiciliado');
-  const semGenero = yulia();
+  const semGenero = exemplo();
   delete semGenero.cliente.genero;
   assert.match(montarCampos(semGenero).avisos.join(), /gênero/);
   const pj = montarCampos(empresa());
@@ -68,8 +68,8 @@ test('PF × PJ e gênero', () => {
 });
 
 test('kWp calculado e aviso de divergência', () => {
-  assert.equal(montarCampos(yulia()).campos.potencia_kwp, '16,33');
-  const d = yulia();
+  assert.equal(montarCampos(exemplo()).campos.potencia_kwp, '16,33');
+  const d = exemplo();
   d.sistema.potencia_kwp = 16;
   assert.match(montarCampos(d).avisos[0], /16 kWp ≠ calculada 16\.33/);
 });
@@ -102,15 +102,15 @@ test('cartão com juros: total parcelado na 3.1 e diferença na 3.2', () => {
 });
 
 test('regressão: texto do cliente de exemplo igual ao esperado', () => {
-  const { buffer, nomeArquivo } = gerarContrato(yulia());
+  const { buffer, nomeArquivo } = gerarContrato(exemplo());
   assert.equal(nomeArquivo, 'CONTRATO - CLIENTE EXEMPLO DA SILVA.docx');
-  const esperado = fs.readFileSync(path.join(__dirname, 'yulia.esperado.txt'), 'utf8').trimEnd().split('\n');
+  const esperado = fs.readFileSync(path.join(__dirname, 'cliente-exemplo.esperado.txt'), 'utf8').trimEnd().split('\n');
   assert.deepEqual(paragrafos(buffer).join("\n").split("\n"), esperado);
 });
 
 test('regressão: diferenças em relação ao original são só as correções aprovadas', () => {
   const orig = paragrafos(fs.readFileSync(path.join(raiz, 'referencia/CONTRATO - CLIENTE EXEMPLO DA SILVA.docx')));
-  const ger = paragrafos(gerarContrato(yulia()).buffer);
+  const ger = paragrafos(gerarContrato(exemplo()).buffer);
   const iData = ger.indexOf('Maceió/AL, 13 de novembro de 2026.');
   assert.ok(iData > 0, 'fecho com local e data (correção: o original não tinha data)');
   const semData = ger.filter((_, i) => i !== iData);
@@ -128,7 +128,7 @@ test('regressão: diferenças em relação ao original são só as correções a
 });
 
 test('regressão: formatação do original preservada (estilos, cabeçalho, rodapé, seções, parágrafos)', () => {
-  const g = new PizZip(gerarContrato(yulia()).buffer);
+  const g = new PizZip(gerarContrato(exemplo()).buffer);
   const r = new PizZip(fs.readFileSync(path.join(raiz, 'referencia/CONTRATO - CLIENTE EXEMPLO DA SILVA.docx')));
   const norm = (s) => s.replace(/<\?xml[^>]*\?>/, '').replace(/\s+/g, ' ').replace(/> </g, '><').replace(/ xmlns:\w+="[^"]*"/g, '').trim();
   for (const f of ['word/styles.xml', 'word/numbering.xml', 'word/header1.xml', 'word/header2.xml', 'word/footer1.xml', 'word/footer2.xml', 'word/settings.xml', 'word/theme/theme1.xml', 'word/fontTable.xml']) {
