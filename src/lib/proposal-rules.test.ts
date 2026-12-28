@@ -1,7 +1,7 @@
 // Rodar: node --test --experimental-strip-types src/lib/proposal-rules.test.ts
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { canSendProposal } from "./proposal-rules.ts";
+import { DRAFT_LINK_ERROR, SOLAR_SEND_ERROR, canSendProposal, copyLinkError } from "./proposal-rules.ts";
 
 test("solar só é enviada com preço e potência maiores que zero", () => {
   assert.equal(canSendProposal({ inputs: {}, final_price: 15000, power_kwp: 5.5 }), true);
@@ -13,4 +13,12 @@ test("solar só é enviada com preço e potência maiores que zero", () => {
 
 test("S.A.V.E não depende de kWp", () => {
   assert.equal(canSendProposal({ inputs: { product: "save" }, final_price: 0, power_kwp: 0 }), true);
+});
+
+test("listas só copiam o link de proposta já enviada e válida", () => {
+  const ok = { inputs: {}, final_price: 1000, power_kwp: 5 };
+  assert.equal(copyLinkError({ ...ok, status: "rascunho" }), DRAFT_LINK_ERROR);
+  assert.equal(copyLinkError({ ...ok, status: "enviada" }), null);
+  assert.equal(copyLinkError({ ...ok, final_price: 0, status: "enviada" }), SOLAR_SEND_ERROR);
+  assert.equal(copyLinkError({ inputs: { product: "save" }, status: "rascunho" }), DRAFT_LINK_ERROR);
 });

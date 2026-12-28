@@ -26,7 +26,7 @@ import { brl, fmtNum } from "../lib/pricing";
 import { type ProposalView } from "../lib/proposal-tracking";
 import { LEAD_SOURCES, SERVICES, servicesOf, type ServiceId } from "../lib/services";
 import { ROOF_TYPES } from "../lib/constants";
-import { SOLAR_SEND_ERROR, canSendProposal } from "../lib/proposal-rules";
+import { copyLinkError } from "../lib/proposal-rules";
 import { MACEIO_TARIFF } from "../lib/defaults";
 import { ViewsTimeline } from "./ProposalViews";
 import { ServiceBadges } from "./crm/ServiceBadges";
@@ -346,7 +346,11 @@ export const OpportunityDetailsPanel: React.FC<Props> = ({ opportunity: o, stage
                       </div>
                       <div className="flex gap-1.5">
                         <button
-                          onClick={() => (canSendProposal(p) ? navigator.clipboard.writeText(url).then(() => toast.success("Link copiado")) : toast.error(SOLAR_SEND_ERROR))}
+                          onClick={() => {
+                            const blocked = copyLinkError(p);
+                            if (blocked) return toast.error(blocked);
+                            navigator.clipboard.writeText(url).then(() => toast.success("Link copiado"));
+                          }}
                           className="grid h-8 w-8 place-items-center rounded-lg bg-white/5 text-zinc-300 hover:text-white"
                           title="Copiar link do cliente"
                           aria-label="Copiar link"

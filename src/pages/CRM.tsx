@@ -49,7 +49,7 @@ async function loadCrm(): Promise<CrmData> {
     Promise.resolve(
       supabase
         .from("proposals")
-        .select("id, number, lead_id, opportunity_id, client_name, title, status, final_price, power_kwp, public_token, created_at, updated_at")
+        .select("id, number, lead_id, opportunity_id, client_name, title, status, final_price, power_kwp, inputs, public_token, created_at, updated_at")
         .is("deleted_at", null)
         .order("updated_at", { ascending: false })
         .limit(100)

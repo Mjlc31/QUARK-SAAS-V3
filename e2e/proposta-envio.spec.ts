@@ -97,3 +97,52 @@ test("orçamento novo é gravado como rascunho", async ({ page }) => {
   expect(db.saves[0].status).toBe("rascunho");
   expect(db.saves[0].final_price).toBeGreaterThan(0);
 });
+
+test("lista de propostas: rascunho não tem Copiar link; enviada tem", async ({ page }) => {
+  const db = await abrir(page, "/propostas", existente());
+  // a lista se redesenha ao terminar de carregar: reabre o menu até ele ficar
+  const abrirMenu = async () => {
+    await page.waitForLoadState("networkidle");
+    await expect(async () => {
+      const verProposta = page.getByRole("link", { name: "Ver proposta" });
+      if (!(await verProposta.isVisible())) await page.getByRole("button", { name: "Ações", exact: true }).click();
+      await expect(verProposta).toBeVisible({ timeout: 1000 });
+    }).toPass({ timeout: 15_000 });
+  };
+  await abrirMenu();
+  await expect(page.getByRole("link", { name: "Abrir para enviar" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Copiar link" })).toHaveCount(0);
+  db.row!.status = "enviada";
+  await page.reload();
+  await abrirMenu();
+  await page.getByRole("button", { name: "Copiar link" }).click();
+  await expect.poll(() => enviados(page)).toHaveLength(1);
+});
+
+for (const [nome, extra, over, aviso] of [
+  ["solar em rascunho", {}, {}, /em rascunho/],
+  ["S.A.V.E enviada sem kWp", { product: "save" }, { status: "enviada", power_kwp: 0 }, null],
+] as const) {
+  test(`painel da oportunidade, ${nome}`, async ({ page }) => {
+    const opp = "22222222-2222-4222-8222-222222222222";
+    const row = existente(extra, { ...over, lead_id: opp, opportunity_id: opp });
+    // o CRM só recebe as colunas que pede: sem "inputs" o produto não é reconhecido
+    await abrir(page, "/propostas", row);
+    await page.route(/\/rest\/v1\/proposals/, (route) => {
+      const colunas = new URL(route.request().url()).searchParams.get("select") ?? "*";
+      return json(route, 200, [colunas === "*" ? row : Object.fromEntries(colunas.split(",").map((c) => [c.trim(), (row as any)[c.trim()]]))]);
+    });
+    await page.route(/\/rest\/v1\/opportunities/, (route) => json(route, 200, [{ id: opp, title: "Cliente Exemplo", client_name: "Cliente Exemplo", status: "Lead", pipeline_stage: "Lead", services: ["solar"], segment: "solar", created_at: "2026-12-01T12:00:00Z", updated_at: "2026-12-01T12:00:00Z" }]));
+    await page.goto("/crm");
+    await page.getByRole("heading", { name: "Cliente Exemplo" }).click();
+    const painel = page.locator("aside").last();
+    await painel.getByRole("tab", { name: /Propostas/ }).click();
+    await painel.getByRole("button", { name: "Copiar link" }).click();
+    if (aviso) {
+      await expect(page.getByText(aviso)).toBeVisible();
+      expect(await enviados(page)).toEqual([]);
+    } else {
+      await expect.poll(() => enviados(page)).toHaveLength(1);
+    }
+  });
+}
