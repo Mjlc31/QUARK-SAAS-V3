@@ -15,7 +15,9 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const AVISO_NAO_APROVADA = 'proposta ainda não aprovada: confira valores e equipamentos antes de enviar ao cliente';
 // Envio interrompido no meio (função caiu): a reserva sem documento pode ser retomada depois disto.
 const ENVIO_PARADO_MS = 2 * 60_000;
-const VERSAO_COLS = 'id, proposal_id, version, status, warnings, docx_path, pdf_path, document_id, created_by, created_at';
+const VERSAO_COLS = 'id, proposal_id, version, status, warnings, docx_path, pdf_path, document_id, created_by, created_at, ' +
+  // o resumo da confirmação de envio sai da própria versão, nunca de um rascunho mais novo
+  'cliente:fields->>cliente_nome, doc:fields->>cliente_doc, kwp:fields->>potencia_kwp, valor:input_snapshot->>valor_total';
 
 class HttpError extends Error {
   constructor(status, msg) { super(msg); this.status = status; }
@@ -77,6 +79,13 @@ export function createContratosRouter({ db = (req) => supabaseAs(tokenOf(req)), 
       const { data } = await sb.from('generated_contracts').select('input_snapshot').eq('id', versoes[0].id).single();
       anterior = data?.input_snapshot ?? null;
     }
+    // Dados da versão que pode ser enviada: a mais nova que terminou de ser gerada (rascunho não conta)
+    const vigente = versoes.find((v) => v.status !== 'rascunho');
+    let salvo = null;
+    if (vigente) {
+      const { data } = await sb.from('generated_contracts').select('input_snapshot').eq('id', vigente.id).single();
+      salvo = data?.input_snapshot ? { id: vigente.id, dados: data.input_snapshot } : null;
+    }
     const dados = mapearPropostaParaContrato(proposta, { oportunidade, anterior });
     let campos = null, avisos = [], pendencias = [];
     try {
@@ -90,7 +99,7 @@ export function createContratosRouter({ db = (req) => supabaseAs(tokenOf(req)), 
       avisos.push(`potência da proposta ${proposta.power_kwp} kWp ≠ módulos × Wp (${kwpCalc.toFixed(2)} kWp)`);
     }
     if (proposta.status !== 'aceita') avisos.push(AVISO_NAO_APROVADA);
-    res.json({ success: true, dados, campos, avisos, pendencias, versoes, ultima: anterior, fornecedores, proposta: { id: proposta.id, number: proposta.number, final_price: proposta.final_price } });
+    res.json({ success: true, dados, campos, avisos, pendencias, versoes, salvo, fornecedores, proposta: { id: proposta.id, number: proposta.number, final_price: proposta.final_price } });
   }));
 
   // Prévia dos campos (cláusula 3.1, kWp, extenso) para os dados que estão no modal. 422 se inválidos.

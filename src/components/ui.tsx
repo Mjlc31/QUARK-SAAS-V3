@@ -384,13 +384,13 @@ export function Money({ value, className, digits = 2 }: { value: number; classNa
 
 export function Switch({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label?: ReactNode }) {
   return (
-    <label className="inline-flex cursor-pointer items-center gap-2.5 text-sm text-zinc-200">
+    <label className="inline-flex cursor-pointer items-center gap-2.5 text-sm text-zinc-200 max-sm:min-h-11">
       <button
         type="button"
         role="switch"
         aria-checked={checked}
         onClick={() => onChange(!checked)}
-        className={cx("relative h-6 w-10 rounded-full transition", checked ? "bg-lime-400" : "bg-zinc-700")}
+        className={cx("relative h-6 w-10 rounded-full transition max-sm:after:absolute max-sm:after:-inset-2.5", checked ? "bg-lime-400" : "bg-zinc-700")}
       >
         <span className={cx("absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all", checked ? "left-[18px]" : "left-0.5")} />
       </button>

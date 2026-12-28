@@ -187,6 +187,15 @@ test('contrato assinado em qualquer versão: não gera nem envia outra', () =>
     assert.equal(fake.tables.generated_contracts.length, 2);
   }));
 
+test('preview-dados: os dados para envio são da versão gerada, não de um rascunho mais novo', () =>
+  withApp({ proposals: [PROPOSTA] }, async (call, fake) => {
+    const id = (await call('POST', '/p1/gerar', { dados: yulia })).body.contrato.id;
+    fake.tables.generated_contracts.unshift({ id: 'rascunho', proposal_id: 'p1', version: 2, status: 'rascunho', input_snapshot: { ...yulia, valor_total: 99999 } });
+    const r = await call('GET', '/p1/preview-dados');
+    assert.equal(r.body.salvo.id, id);
+    assert.equal(r.body.salvo.dados.valor_total, yulia.valor_total);
+  }));
+
 test('função serverless: sem JWT → 401 antes de tocar no banco', async () => {
   const server = createApp().listen(0, '127.0.0.1');
   await new Promise((r) => server.once('listening', r));

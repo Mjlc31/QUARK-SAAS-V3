@@ -67,7 +67,7 @@ export function GenerateContractModal({ proposalId, open, onClose, onChanged }: 
   const [apiError, setApiError] = useState<Error | null>(null);
   // Última cópia igual ao que está salvo: diferença = alteração não salva
   const [base, setBase] = useState("");
-  const [salvo, setSalvo] = useState<ContractInput | null>(null);
+  const [salvo, setSalvo] = useState<{ id: string; dados: ContractInput } | null>(null);
   const [confirmando, setConfirmando] = useState<"descartar" | "nova-versao" | null>(null);
   const [envio, setEnvio] = useState<Version | null>(null);
   const corpo = useRef<HTMLDivElement>(null);
@@ -81,13 +81,13 @@ export function GenerateContractModal({ proposalId, open, onClose, onChanged }: 
     if (!open) return;
     setLoadError(null);
     setSignLink("");
-    api<{ dados: ContractInput; ultima?: ContractInput | null; versoes: Version[]; fornecedores?: string[]; avisos?: string[] }>(`/${proposalId}/preview-dados`)
+    api<{ dados: ContractInput; salvo?: { id: string; dados: ContractInput } | null; versoes: Version[]; fornecedores?: string[]; avisos?: string[] }>(`/${proposalId}/preview-dados`)
       .then((r) => {
         const rascunho = lerRascunho<ContractInput>(proposalId);
         setBase(JSON.stringify(r.dados));
         setDados(rascunho ?? r.dados);
         if (rascunho) toast.success("Recuperamos o que você tinha digitado");
-        setSalvo(r.ultima ?? r.dados);
+        setSalvo(r.salvo ?? null);
         setVersoes(r.versoes);
         setFornecedores(r.fornecedores ?? []);
         setAvisosProposta((r.avisos ?? []).filter((a) => a.startsWith("proposta ainda não aprovada")));
@@ -111,8 +111,11 @@ export function GenerateContractModal({ proposalId, open, onClose, onChanged }: 
     if (!dados) return;
     const t = setTimeout(() => {
       api<Preview>(`/${proposalId}/previa`, { method: "POST", body: JSON.stringify({ dados }) })
-        .then((r) => setPreview({ campos: r.campos, avisos: r.avisos }))
-        .catch((e) => setPreview({ campos: null, avisos: [], erro: e.message }));
+        .then((r) => { setPreview({ campos: r.campos, avisos: r.avisos }); setApiError(null); })
+        .catch((e) => {
+          if (sessaoExpirada(e) || e.status === 403) setApiError(e);
+          setPreview({ campos: null, avisos: [], erro: sessaoExpirada(e) ? "Sessão expirada" : e.message });
+        });
     }, 400);
     return () => clearTimeout(t);
   }, [dados, proposalId]);
@@ -147,7 +150,7 @@ export function GenerateContractModal({ proposalId, open, onClose, onChanged }: 
       setLastWarnings(r.avisos);
       setSignLink("");
       setBase(JSON.stringify(dados));
-      setSalvo(dados);
+      setSalvo({ id: r.contrato.id, dados });
       toast.success(`Contrato v${r.contrato.version} gerado`);
       onChanged?.();
     } catch (e) {
@@ -185,7 +188,7 @@ export function GenerateContractModal({ proposalId, open, onClose, onChanged }: 
     >
       <div ref={corpo} className="max-sm:[&_button:not([role=switch])]:min-h-11 max-sm:[&_button[aria-label]]:min-w-11">
       {loadError && <LoadError error={loadError} onRetry={() => setTentativa((n) => n + 1)} />}
-      {apiError && <div className="mb-4"><LoadError error={apiError} /></div>}
+      {apiError && <div className="sticky top-0 z-10 mb-4 rounded-xl bg-zinc-900"><LoadError error={apiError} /></div>}
       {assinada && <p className="mb-4 rounded-xl bg-emerald-500/10 px-3 py-2 text-sm text-emerald-200">A versão {assinada.version} já foi assinada: o contrato não pode mais ser alterado.</p>}
       {linkAtivo && !assinada && <p className="mb-4 flex gap-2 rounded-xl bg-amber-500/10 px-3 py-2 text-sm text-amber-200"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />Este contrato já foi enviado. Ao salvar uma nova versão, o link atual é cancelado.</p>}
       {avisosProposta.map((a) => <p key={a} className="mb-4 flex gap-2 rounded-xl bg-amber-500/10 px-3 py-2 text-sm text-amber-200 ring-1 ring-amber-400/20"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />{a.charAt(0).toUpperCase() + a.slice(1)}.</p>)}
@@ -360,11 +363,11 @@ export function GenerateContractModal({ proposalId, open, onClose, onChanged }: 
         <p className="text-sm text-zinc-300">O link que o cliente recebeu deixa de valer. Depois de gerar, envie a versão nova.</p>
       </Modal>
     )}
-    {envio && salvo && (
+    {envio && salvo?.id === envio.id && (
       <SendContractDialog
         contrato={{
-          id: envio.id, version: envio.version, cliente: salvo.cliente.nome, documento: salvo.cliente.documento, valor: salvo.valor_total,
-          kwp: (((salvo.sistema.qtd_modulos || 0) * (salvo.sistema.potencia_modulo_wp || 0)) / 1000).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+          id: envio.id, version: envio.version, cliente: salvo.dados.cliente.nome, documento: salvo.dados.cliente.documento, valor: salvo.dados.valor_total,
+          kwp: (((salvo.dados.sistema.qtd_modulos || 0) * (salvo.dados.sistema.potencia_modulo_wp || 0)) / 1000).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
         }}
         aprovada={avisosProposta.length === 0}
         alteracoesPendentes={dirty}

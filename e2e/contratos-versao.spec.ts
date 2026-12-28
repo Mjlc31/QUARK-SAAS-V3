@@ -21,7 +21,7 @@ const DADOS = {
 type Opts = { rows?: ReturnType<typeof versao>[]; signers?: "ok" | "error"; leads?: "ok" | "error"; proposals?: "ok" | "error"; gerar?: number };
 
 async function abrir(page: Page, opts: Opts = {}) {
-  const db = { rows: opts.rows ?? [versao(2, "gerado"), versao(1, "enviado_assinatura", "d1")], envios: 0, geracoes: 0, escritasLeads: 0, falhas: { leads: opts.leads, signers: opts.signers } };
+  const db = { rows: opts.rows ?? [versao(2, "gerado"), versao(1, "enviado_assinatura", "d1")], envios: 0, geracoes: 0, previa: 200, dados: DADOS as unknown, escritasLeads: 0, falhas: { leads: opts.leads, signers: opts.signers } };
   await page.addInitScript(() => {
     if (sessionStorage.getItem("seeded")) return;
     sessionStorage.setItem("seeded", "1");
@@ -50,8 +50,8 @@ async function abrir(page: Page, opts: Opts = {}) {
       db.rows = [versao(2, "enviado_assinatura", "d2"), versao(1, "enviado_assinatura", "d1")];
       return json(route, 200, { sign_token: "tok-v2" });
     }
-    if (url.endsWith("/preview-dados")) return json(route, 200, { dados: DADOS, ultima: DADOS, versoes: db.rows, avisos: [] });
-    if (url.endsWith("/previa")) return json(route, 200, { campos: { condicao_pagamento: "à vista" }, avisos: [] });
+    if (url.endsWith("/preview-dados")) return json(route, 200, { dados: db.dados, salvo: { id: db.rows.find((v) => v.status !== "rascunho")?.id, dados: DADOS }, versoes: db.rows, avisos: [] });
+    if (url.endsWith("/previa")) return json(route, db.previa, { campos: { condicao_pagamento: "à vista" }, avisos: [] });
     if (url.endsWith("/gerar")) {
       db.geracoes++;
       if (opts.gerar) return json(route, opts.gerar, { error: "Não autenticado" });
@@ -159,6 +159,33 @@ test("sessão expirada: botão para entrar de novo, sem perder o digitado", asyn
   await page.evaluate(() => sessionStorage.removeItem("seeded"));
   await page.reload();
   await expect(page.getByLabel("Nome completo / razão social")).toHaveValue("Digitado Antes De Expirar");
+});
+
+test("rascunho mais novo não muda os dados da confirmação", async ({ page }) => {
+  const db = await abrir(page, { rows: [versao(3, "rascunho"), versao(2, "gerado")] });
+  db.dados = { ...DADOS, valor_total: 99999, pagamentos: [{ tipo: "pix", valor: 99999 }] };
+  await page.getByRole("button", { name: "Editar", exact: true }).click();
+  await page.getByTestId("versao").filter({ hasText: "v2" }).getByRole("button", { name: "Enviar para assinatura" }).click();
+  await expect(page.getByTestId("resumo-envio")).toContainText("33.867,00");
+  await expect(page.getByTestId("resumo-envio")).not.toContainText("99.999");
+});
+
+test("390px: sessão que expira deixa o botão à vista; interruptor com 44px", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const db = await abrir(page, { rows: [versao(1, "gerado")], gerar: 401 });
+  db.dados = { ...DADOS, pagamentos: [{ tipo: "cartao", valor: 33867, parcelas: 2, juros: false }] };
+  await page.getByRole("button", { name: "Editar", exact: true }).click();
+  const interruptor = page.getByRole("switch");
+  expect((await interruptor.locator("xpath=..").boundingBox())!.height).toBeGreaterThanOrEqual(43.5);
+  // fim do formulário, onde o aviso no topo ficaria fora da tela
+  await page.getByLabel("Data de assinatura").evaluate((e) => e.closest("details")!.setAttribute("open", ""));
+  await page.getByLabel("Data de assinatura").fill("2026-12-29");
+  await page.getByTestId("gerar-contrato").click();
+  await expect(page.getByRole("button", { name: "Entrar de novo" })).toBeInViewport();
+  // expira enquanto digita (a prévia responde 401)
+  db.previa = 401;
+  await page.getByLabel("Nome completo / razão social").fill("Outro Nome Teste");
+  await expect(page.getByRole("button", { name: "Entrar de novo" })).toBeInViewport();
 });
 
 test("erro nas assinaturas: assinado continua assinado, sem linhas em branco", async ({ page }) => {
