@@ -5,8 +5,8 @@ Deno.env.set('SUPABASE_SERVICE_ROLE_KEY', 'test');
 const { resolveAssignee, planNewTaskNotify, normalizePhone, PLAN_ERROR, claimIsFree, CLAIM_TTL_MS, eventBody, brDate, hasValidTaskNotifySecret, handleRequest } = await import('./index.ts');
 
 const team = [
-  { id: 'a', name: 'Arthur Moraes', email: 'arthur@x.com', phone: '5582993236678' },
-  { id: 'b', name: 'Anderson Alves', email: 'anderson@x.com', phone: '5582991831476' },
+  { id: 'a', name: 'Arthur Moraes', email: 'arthur@x.com', phone: '5582900000002' },
+  { id: 'b', name: 'Anderson Alves', email: 'anderson@x.com', phone: '5582900000001' },
   { id: 'c', name: 'Sem Fone', email: 'semfone@x.com', phone: null },
   { id: 'd', name: 'Fone Ruim', email: 'ruim@x.com', phone: '12345' },
 ];
@@ -45,8 +45,8 @@ Deno.test('claim: só com notified_at vazio e sem envio em andamento (ou claim v
 });
 
 Deno.test('normalizePhone: aceita com ou sem DDI, rejeita sem DDD', () => {
-  assertEquals(normalizePhone('(82) 99323-6678'), '5582993236678');
-  assertEquals(normalizePhone('5582993236678'), '5582993236678');
+  assertEquals(normalizePhone('(82) 99323-6678'), '5582900000002');
+  assertEquals(normalizePhone('5582900000002'), '5582900000002');
   assertEquals(normalizePhone('12345'), null);
   assertEquals(normalizePhone(null), null);
 });

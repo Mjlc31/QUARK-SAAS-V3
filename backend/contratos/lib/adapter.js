@@ -80,10 +80,10 @@ function blocosAssinatura(paragrafos, localData) {
   return fim >= 0 ? [...blocos, { t: 'place', text: localData }] : blocos;
 }
 
-// Dados fixos da CONTRATADA (iguais ao template e ao emptyContractor do frontend).
+// Dados fixos da CONTRATADA (o CPF do representante vem do servidor).
 const CONTRATADA = {
   name: 'QUARK ENERGIA', doc: '55.138.256/0001-51', address: 'Rua Paulo Henrique Mendes', city: 'Maceió', state: 'AL',
-  cep: '57.081-520', repName: 'José Anderson da Silva Alves', repDoc: '084.960.164-98', repRole: 'Diretor Técnico',
+  cep: '57.081-520', repName: 'José Anderson da Silva Alves', repRole: 'Diretor Técnico',
   repNationality: 'brasileiro', repMarital: '',
 };
 
@@ -92,7 +92,7 @@ function paraDocumentoAssinatura({ dados, campos, paragrafos, telefone = '', ema
   const pj = campos.cliente_doc_tipo === 'CNPJ';
   const s = dados.sistema;
   return {
-    contractor: CONTRATADA,
+    contractor: { ...CONTRATADA, repDoc: campos.representante_cpf },
     client: {
       kind: pj ? 'pj' : 'pf', name: campos.cliente_nome, doc: campos.cliente_doc, rg: '', nationality: '', marital: '', profession: '',
       repName: '', repDoc: '', address: campos.cliente_endereco, city: '', state: '', cep: '', email, phone: telefone,
