@@ -59,7 +59,7 @@ const PortalNavigation: React.FC = () => {
       </header>
 
       {/* Mobile Bottom Navigation */}
-      <nav className="md:hidden fixed bottom-0 left-0 right-0 glass-panel border-t border-white/5 z-50 pb-safe">
+      <nav data-bottom-nav className="md:hidden fixed bottom-0 left-0 right-0 glass-panel border-t border-white/5 z-50 pb-safe">
         <div className="flex items-center justify-around p-2">
           {navItems.map((item) => (
             <NavLink

@@ -413,7 +413,7 @@ const Conversations: React.FC = () => {
 
 
     return (
-        <div className="h-[calc(100vh-80px)] bg-[#050b14] border border-white/5 rounded-2xl overflow-hidden flex shadow-2xl relative animate-enter mx-auto">
+        <div className="h-[calc(100vh-80px)] max-lg:h-[calc(100dvh-72px-6rem-env(safe-area-inset-top)-env(safe-area-inset-bottom))] bg-[#050b14] border border-white/5 rounded-2xl overflow-hidden flex shadow-2xl relative animate-enter mx-auto">
 
             {/* ─── LEFT PANEL: Chat List ─────────────────────────────── */}
             <div className="w-full md:w-80 flex flex-col border-r border-white/5 bg-[#0a0f16] shrink-0">

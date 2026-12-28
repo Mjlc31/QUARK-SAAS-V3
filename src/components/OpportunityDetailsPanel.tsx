@@ -363,7 +363,7 @@ export const OpportunityDetailsPanel: React.FC<Props> = ({ opportunity: o, stage
                       </div>
                     </div>
                     {p.status === "rascunho" ? (
-                      <p className="rounded-xl bg-white/[0.03] px-4 py-3 text-[13px] text-zinc-400 ring-1 ring-white/5">Rascunho — envie o link para começar a acompanhar as visualizações.</p>
+                      <p className="rounded-xl bg-white/[0.03] px-4 py-3 text-[13px] text-zinc-400 ring-1 ring-white/5">Rascunho — envie pelo orçamento para começar a acompanhar as visualizações.</p>
                     ) : (
                       <ViewsTimeline views={pv} compact />
                     )}
