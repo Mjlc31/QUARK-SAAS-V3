@@ -1,3 +1,4 @@
+import { todayIso } from "./dates.ts";
 /** Gera e baixa uma planilha CSV que abre direto no Excel em português (";" e BOM UTF-8). */
 export function downloadCsv(filename: string, header: string[], rows: (string | number | null | undefined)[][]) {
   const cell = (v: string | number | null | undefined) => {
@@ -15,7 +16,7 @@ export function downloadCsv(filename: string, header: string[], rows: (string | 
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export const today = () => new Date().toISOString().slice(0, 10);
+export { todayIso as today };
 
 /** Lê um CSV (vírgula ou ponto e vírgula, com aspas e BOM do Excel) e devolve as linhas. */
 export function parseCsv(text: string): string[][] {

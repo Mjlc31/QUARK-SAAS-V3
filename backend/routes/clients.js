@@ -3,6 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { supabase } from '../services/supabase.js';
+import { todayIso } from '../dates.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -110,7 +111,7 @@ async function syncClientToCrmAndFinancial(client, rawBody = {}) {
     }
 
     // 2. Sincronização com o Financeiro
-    const txDate = client.install_date || new Date().toISOString().split('T')[0];
+    const txDate = client.install_date || todayIso();
     const txId = `tx_cli_${client.id}`;
     const txPayload = {
       id: txId,

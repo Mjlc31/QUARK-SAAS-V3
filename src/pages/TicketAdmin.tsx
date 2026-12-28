@@ -7,6 +7,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useTickets, useTicketMessages, useUpdateTicketStatus, useAddTicketMessage } from '../hooks/useTickets';
 import { SupportTicket, TicketMessage, TicketStatus, TicketPriority, TicketCategory } from '../types';
 import { SkeletonPage } from '../components/SkeletonLoader';
+import { maceioDay, todayIso } from '../lib/dates';
 
 const PRIORITY_STYLES: Record<TicketPriority, string> = {
   urgente: 'bg-red-500/10 text-red-400 border border-red-500/20',
@@ -54,11 +55,11 @@ const TicketAdmin: React.FC = () => {
 
   // Stats
   const stats = useMemo(() => {
-    const today = new Date().toISOString().split('T')[0];
+    const today = todayIso();
     return {
       abertos: tickets.filter((t: SupportTicket) => t.status === 'aberto').length,
       emAndamento: tickets.filter((t: SupportTicket) => t.status === 'em_andamento').length,
-      resolvidosHoje: tickets.filter((t: SupportTicket) => t.status === 'resolvido' && t.resolved_at?.startsWith(today)).length,
+      resolvidosHoje: tickets.filter((t: SupportTicket) => t.status === 'resolvido' && !!t.resolved_at && maceioDay(t.resolved_at) === today).length,
     };
   }, [tickets]);
 

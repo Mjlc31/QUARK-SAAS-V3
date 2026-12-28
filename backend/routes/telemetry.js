@@ -2,6 +2,7 @@ import express from 'express';
 import { supabase } from '../services/supabase.js';
 import { requireTeam, requireClientAccess } from '../middleware/auth.js';
 import { syncClientWithSolarZ, syncAllSolarZ, getAllSolarZPlants } from '../services/solarz.js';
+import { addMonthsIso, lastMonths } from '../dates.js';
 
 const router = express.Router();
 
@@ -39,14 +40,14 @@ async function resolveClientUser(clientId) {
  * Gera curva estimada realista para os últimos 6 meses baseada na potência da usina.
  * Fórmula de referência: system_size_kw * 5.4 * 30 * 0.78
  */
-function generateEstimatedChartData(expectedMonthlyGen) {
+export function generateEstimatedChartData(expectedMonthlyGen) {
   const chartData = [];
-  const now = new Date();
+  const months = lastMonths(6);
   const seasonalFactors = [0.94, 0.98, 1.03, 1.05, 0.99, 1.01];
 
   for (let i = 5; i >= 0; i--) {
-    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
-    const monthLabel = `${MONTH_NAMES[d.getMonth()]}/${String(d.getFullYear()).slice(-2)}`;
+    const d = months[5 - i];
+    const monthLabel = `${MONTH_NAMES[d.getUTCMonth()]}/${String(d.getUTCFullYear()).slice(-2)}`;
     const factor = seasonalFactors[5 - i] ?? 1.0;
 
     const geracao = Math.round(expectedMonthlyGen * factor);
@@ -203,9 +204,7 @@ router.get(['/:clientId', '/api/portal/telemetry/:clientId'], requireClientAcces
       d.setMonth(d.getMonth() + 6);
       nextMaintenanceDate = d.toISOString().slice(0, 10);
     } else if (!nextMaintenanceDate) {
-      const d = new Date();
-      d.setMonth(d.getMonth() + 4);
-      nextMaintenanceDate = d.toISOString().slice(0, 10);
+      nextMaintenanceDate = addMonthsIso(4);
     }
 
     res.json({

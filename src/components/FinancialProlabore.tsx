@@ -4,6 +4,7 @@ import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from 'recharts';
 import { toast } from 'sonner';
 import { supabase } from '../lib/supabaseClient';
 import { ProjectFinance } from '../types';
+import { maceioDay, recordDay } from '../lib/dates';
 
 const fmt = (v: number) => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(v);
 
@@ -81,7 +82,7 @@ export const FinancialProlabore: React.FC<FinancialProlaboreProps> = ({ filterMo
                     systemSizeKw: Number(s.system_size_kw || 0),
                     status: 'Venda Fechada',
                     updatedAt: s.updated_at || s.created_at || new Date().toISOString(),
-                    settlementDate: s.settlement_date || (s.updated_at ? s.updated_at.split('T')[0] : s.created_at ? s.created_at.split('T')[0] : new Date().toISOString().split('T')[0]),
+                    settlementDate: s.settlement_date || maceioDay(s.updated_at || s.created_at || new Date()),
                     finance: {
                         revenue: Number(s.contract_revenue || 0),
                         kitCost: Number(s.kit_cost || 0),
@@ -237,7 +238,7 @@ export const FinancialProlabore: React.FC<FinancialProlaboreProps> = ({ filterMo
                     systemSizeKw: kwp,
                     status: 'Venda Fechada',
                     updatedAt: o.updated_at || o.created_at || new Date().toISOString(),
-                    settlementDate: o.created_at ? o.created_at.split('T')[0] : new Date().toISOString().split('T')[0],
+                    settlementDate: recordDay(o.created_at || new Date()),
                     finance
                 };
             });

@@ -1,4 +1,5 @@
 import { dateBr, dateInWords, digits, endOfTerm, formatCep, formatDoc, moneyFull, numberInWords } from "./br";
+import { todayIso } from "./dates.ts";
 
 const nw = (n: number) => `${n} (${numberInWords(n)})`;
 
@@ -216,7 +217,7 @@ export type PowerKey = (typeof POWERS)[number]["key"];
 
 export const DEFAULT_UTILITY = "Equatorial Alagoas Distribuidora de Energia S.A. (Equatorial Energia Alagoas)";
 
-const today = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+const today = todayIso;
 
 export function defaultProcuracao(grantee: Partial<Grantee>, grantor: Partial<Party> = {}, place = "Maceió/AL"): ProcuracaoData {
   return {

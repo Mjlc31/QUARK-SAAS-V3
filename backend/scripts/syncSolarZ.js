@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { supabase } from '../services/supabase.js';
+import { lastMonths } from '../dates.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -262,8 +263,8 @@ export async function runSolarZSync() {
       const existingMonths = new Set((existingInvoices || []).map(inv => inv.month_ref));
 
       for (let m = 5; m >= 0; m--) {
-        const d = new Date(now.getFullYear(), now.getMonth() - m, 1);
-        const monthRef = `${MONTH_NAMES[d.getMonth()]}/${String(d.getFullYear()).slice(-2)}`;
+        const d = lastMonths(6)[5 - m];
+        const monthRef = `${MONTH_NAMES[d.getUTCMonth()]}/${String(d.getUTCFullYear()).slice(-2)}`;
 
         if (!existingMonths.has(monthRef)) {
           const factor = SEASONAL_FACTORS[5 - m] ?? 1.0;

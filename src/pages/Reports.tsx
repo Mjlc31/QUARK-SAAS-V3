@@ -5,6 +5,7 @@ import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContaine
 import { PieChart as PieChartIcon, TrendingUp, Download, Target, Users, Wallet, Loader2 } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
 import { supabase } from '../lib/supabaseClient';
+import { todayIso } from '../lib/dates';
 
 const COLORS = ['#84cc16', '#3b82f6', '#eab308', '#ef4444', '#8b5cf6', '#ec4899'];
 
@@ -131,7 +132,7 @@ const Reports: React.FC = () => {
   // Financial Growth over the last 6 months
   const financialGrowth = useMemo(() => {
     const months = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
-    const currentMonth = new Date().getMonth(); // 0-11
+    const currentMonth = Number(todayIso().slice(5, 7)) - 1; // 0-11
     
     // Pegar ultimos 6 meses
     const last6 = Array.from({length: 6}, (_, i) => {
@@ -207,7 +208,7 @@ const Reports: React.FC = () => {
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.setAttribute('download', `relatorio_business_intelligence_${new Date().toISOString().slice(0, 10)}.csv`);
+    link.setAttribute('download', `relatorio_business_intelligence_${todayIso()}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);

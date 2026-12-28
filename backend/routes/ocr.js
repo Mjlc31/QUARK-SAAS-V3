@@ -1,6 +1,7 @@
 import express from 'express';
 import { supabase } from '../services/supabase.js';
 import { parseEnergyBillOCR } from '../services/gemini.js';
+import { TZ } from '../dates.js';
 
 const router = express.Router();
 
@@ -102,7 +103,7 @@ router.post('/audit/equatorial', async (req, res) => {
     const { documentId, birthDate, cpf, uc, intelligenceId } = req.body;
     const doc = documentId || cpf;
 
-    const mesReferencia = new Date().toLocaleDateString('pt-BR', { month: '2-digit', year: 'numeric' });
+    const mesReferencia = new Date().toLocaleDateString('pt-BR', { month: '2-digit', year: 'numeric', timeZone: TZ });
     const energiaInjetada = 580;
     const energiaCompensada = 580;
     const saldoAcumulado = 240;
@@ -151,7 +152,7 @@ router.post(['/crawl', '/utility/crawl'], async (req, res) => {
     console.log(`[UTILITY ROBOT] Crawler iniciado para UC/Cliente: ${uc || cpf || resolvedIntelligenceId || 'Varredura Geral'}`);
 
     if (resolvedIntelligenceId) {
-      const currentMonth = new Date().toLocaleDateString('pt-BR', { month: '2-digit', year: 'numeric' });
+      const currentMonth = new Date().toLocaleDateString('pt-BR', { month: '2-digit', year: 'numeric', timeZone: TZ });
       await supabase.from('utility_invoices').insert({
         intelligence_id: resolvedIntelligenceId,
         month_ref: currentMonth,

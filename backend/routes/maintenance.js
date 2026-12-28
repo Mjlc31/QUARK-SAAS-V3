@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { supabase } from '../services/supabase.js';
 import { requireTeam, canAccessClient } from '../middleware/auth.js';
 import { sendWhatsAppMessage } from '../services/whatsapp.js';
+import { addMonthsIso, maceioDay } from '../dates.js';
 
 const router = express.Router();
 
@@ -130,7 +131,7 @@ router.post('/alert-batch', requireTeam, async (req, res) => {
           alert_type,
           message: customizedMessage,
           channel,
-          scheduled_for: scheduled_for || now.split('T')[0],
+          scheduled_for: scheduled_for || maceioDay(now),
           status: 'pendente',
           created_at: now,
         })
@@ -246,7 +247,7 @@ router.post('/services', async (req, res) => {
       };
 
       if (status === 'concluido') {
-        updateData.completed_date = now.split('T')[0];
+        updateData.completed_date = maceioDay(now);
       }
 
       const { data, error } = await supabase
@@ -309,14 +310,11 @@ router.post('/services', async (req, res) => {
 
     // Se o serviço foi concluído, atualiza a inteligência do cliente para +6 meses
     if (status === 'concluido' && client_id) {
-      const nextDate = new Date();
-      nextDate.setMonth(nextDate.getMonth() + 6);
-
       await supabase
         .from('client_intelligence')
         .update({
-          last_maintenance_date: now.split('T')[0],
-          next_maintenance_date: nextDate.toISOString().split('T')[0],
+          last_maintenance_date: maceioDay(now),
+          next_maintenance_date: addMonthsIso(6, now),
         })
         .eq('client_id', client_id);
     }
