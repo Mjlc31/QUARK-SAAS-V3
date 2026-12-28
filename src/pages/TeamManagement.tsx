@@ -46,9 +46,6 @@ const TeamManagement: React.FC = () => {
     // Fallback caso diretório esteja vazio
     return [
       { id: user?.id || '1', name: user?.name || 'Administrador', email: user?.email || 'admin@quark.com', role: 'Admin' as const, avatarInitials: 'AD' },
-      { id: '2', name: 'Arthur Moraes', email: 'arthur@quark.com', role: 'Sales' as const, avatarInitials: 'AM' },
-      { id: '3', name: 'Lucas Santana', email: 'lucas@quark.com', role: 'Sales' as const, avatarInitials: 'LS' },
-      { id: '4', name: 'Engenharia Solar', email: 'engenharia@quark.com', role: 'Engineering' as const, avatarInitials: 'ES' },
     ];
   }, [directoryUsers, user]);
 

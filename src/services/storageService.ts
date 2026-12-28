@@ -30,20 +30,7 @@ const safeLocalStorage = {
 };
 
 // Initial Mock Data (Fallback only)
-const INITIAL_LEADS: Lead[] = [
-  {
-    id: '1',
-    name: 'Supermercado Silva',
-    phone: '5511999999999',
-    value: 45000,
-    status: 'Lead',
-    createdAt: new Date().toISOString(),
-    city: 'São Paulo',
-    monthlyConsumption: 1200,
-    updatedAt: new Date().toISOString(),
-    history: []
-  }
-];
+const INITIAL_LEADS: Lead[] = [];
 
 const INITIAL_PRODUCTS: Product[] = [
   // --- Módulos Existentes ---

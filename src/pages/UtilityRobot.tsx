@@ -151,7 +151,7 @@ const UtilityRobot: React.FC = () => {
       if (data) setInvoices(data);
     } catch (err) {
       setUploadProgress(100);
-      setOcrMessage('Fatura processada com sucesso em modo de demonstração.');
+      setOcrMessage('Não foi possível processar a fatura. Tente novamente.');
     }
 
     setTimeout(() => {
