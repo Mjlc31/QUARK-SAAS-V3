@@ -5,6 +5,7 @@ import {
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useNavigate } from 'react-router-dom';
+import { formatDateOnlyBR } from '../../lib/format';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '../../lib/supabaseClient';
 import { usePortal } from '../../contexts/PortalContext';
@@ -402,7 +403,7 @@ const PortalPayments: React.FC = () => {
                     ) : (
                       servicesHistory.map((item: any, i: number) => {
                         const dateFormatted = item.scheduled_date 
-                          ? new Date(item.scheduled_date).toLocaleDateString('pt-BR')
+                          ? formatDateOnlyBR(item.scheduled_date)
                           : item.created_at 
                             ? new Date(item.created_at).toLocaleDateString('pt-BR')
                             : 'A definir';

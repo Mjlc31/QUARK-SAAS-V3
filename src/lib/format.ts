@@ -1,4 +1,4 @@
-export { brl, fmtNum, pct } from "./pricing";
+export { brl, fmtNum, pct } from "./pricing.ts";
 
 export function parseNumber(v: string): number {
   if (!v) return 0;
@@ -75,15 +75,22 @@ export function addDays(days: number) {
   return d.toISOString().slice(0, 10);
 }
 
+/** Dia local (não UTC) no formato 'YYYY-MM-DD'. */
+function localDay(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
 /** Verifica se uma data 'YYYY-MM-DD' já passou em relação ao dia local atual (válida até 23:59:59). */
 export function isDateExpired(iso: string | null | undefined, now = new Date()): boolean {
   if (!iso) return false;
   const datePart = iso.slice(0, 10);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(datePart)) return false;
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, "0");
-  const d = String(now.getDate()).padStart(2, "0");
-  return datePart < `${y}-${m}-${d}`;
+  return datePart < localDay(now);
+}
+
+/** Verifica se uma data 'YYYY-MM-DD' é o dia local atual. */
+export function isDueToday(iso: string | null | undefined, now = new Date()): boolean {
+  return !!iso && iso.slice(0, 10) === localDay(now);
 }
 
 /**
