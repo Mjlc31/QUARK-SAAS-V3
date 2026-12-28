@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { loadTracking, validIds } from './tracking.ts';
+import { applyConsent, loadTracking, validIds } from './tracking.ts';
 
 const page = () => {
   const scripts: string[] = [];
@@ -32,4 +32,20 @@ test('sem ID válido nada carrega; com ID carrega uma vez só', () => {
   fbq('track', 'Lead');
   assert.deepEqual(sent, [['track', 'Lead']]);
   assert.equal(fbq.queue.length, 3);
+});
+
+test('recusar depois do aceite para os envios e apaga os cookies de medição', () => {
+  const gravados: string[] = [];
+  const doc = {
+    get cookie() { return '_ga=1; _ga_TESTE=2; _fbp=3; outro=4'; },
+    set cookie(v: string) { gravados.push(v); },
+  } as never;
+  const sent: unknown[][] = [];
+  const win = { location: { hostname: 'app.exemplo.com' }, fbq: (...a: unknown[]) => sent.push(a) } as Record<string, unknown> as never;
+  applyConsent(false, validIds('G-TESTE0000', '000000000'), win, doc);
+
+  assert.equal((win as Record<string, unknown>)['ga-disable-G-TESTE0000'], true);
+  assert.deepEqual(sent, [['consent', 'revoke']]);
+  assert.deepEqual([...new Set(gravados.map((c) => c.split('=')[0]))], ['_ga', '_ga_TESTE', '_fbp']);
+  assert.ok(gravados.some((c) => c.startsWith('_ga=;') && c.includes('domain=.exemplo.com')));
 });

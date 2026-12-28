@@ -4,7 +4,8 @@ import { ArrowLeft, ArrowRight, BadgeCheck, Check, ChevronRight, ClipboardList, 
 import { cx } from "@/components/ui";
 import { SERVICES, type ServiceDef, type ServiceId } from "@/lib/services";
 import { whatsappUrl } from "@/lib/format";
-import { Chip, Logo, PublicBackdrop, PublicInput, SendError, maskPhone, phoneValid, submitPublicLead, trackConversion, usePublicCompany, useSafeSend, SLOW_SEND } from "@/components/public/shared";
+import { Chip, Logo, PublicBackdrop, PublicInput, SendError, maskPhone, phoneValid, submitPublicLead, trackConversion, usePublicCompany, useSafeSend, SLOW_SEND, LOST_EDIT } from "@/components/public/shared";
+import { savePrefill } from "@/lib/prefill";
 import { CookiePrefs, TrackingScripts } from "@/components/capture/tracking";
 
 /** Pergunta rápida específica de cada serviço (1 toque) — qualifica o lead sem cansar. */
@@ -53,8 +54,8 @@ export default function BioLanding() {
   const [answers, setAnswers] = useState<Record<string, string | string[]>>({});
   const [form, setForm] = useState({ name: "", phone: "", city: "Maceió", website: "" });
   const [touched, setTouched] = useState(false);
-  const { sending, problem, send: sendSafe } = useSafeSend();
-  const error = problem === "sem-resposta" ? SLOW_SEND : problem ? "Não conseguimos enviar agora. Tente de novo ou chame no WhatsApp." : "";
+  const { sending, problem, send: sendSafe } = useSafeSend(JSON.stringify([form, service?.id, answers]));
+  const error = problem === "correcao" ? LOST_EDIT : problem === "sem-resposta" ? SLOW_SEND : problem ? "Não conseguimos enviar agora. Tente de novo ou chame no WhatsApp." : "";
   const topRef = useRef<HTMLDivElement>(null);
 
   const go = (s: Step) => {
@@ -291,7 +292,11 @@ export default function BioLanding() {
                   <MessageCircle className="h-5 w-5" /> Adiantar pelo WhatsApp
                 </a>
               )}
-              <a href={`/anamnese?nome=${encodeURIComponent(form.name)}&tel=${encodeURIComponent(form.phone)}&s=${service.id}`} className="flex h-14 items-center justify-center gap-2 rounded-2xl bg-white/[0.06] font-semibold ring-1 ring-white/10 hover:bg-white/10">
+              <a
+                href={`/anamnese?s=${service.id}`}
+                // nome e telefone não vão no endereço; a anamnese lê e apaga
+                onClick={() => savePrefill(form.name, form.phone)}
+                className="flex h-14 items-center justify-center gap-2 rounded-2xl bg-white/[0.06] font-semibold ring-1 ring-white/10 hover:bg-white/10">
                 <ClipboardList className="h-5 w-5" /> Responder anamnese completa
               </a>
             </div>

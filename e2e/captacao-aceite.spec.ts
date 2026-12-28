@@ -163,3 +163,89 @@ for (const [largura, altura] of [[390, 844], [1280, 800]]) {
     });
   });
 }
+
+// issue #83
+for (const [largura, altura] of [[390, 844], [1280, 800]]) {
+  test.describe(`preferências e correção ${largura}px`, () => {
+    test.use({ viewport: { width: largura, height: altura } });
+
+    test("mudar a escolha não apaga o digitado; recusar para os envios e apaga os cookies", async ({ page }) => {
+      const db = await preparar(page);
+      const enviar = await irAteContato(page, "captura");
+      await aviso(page).getByRole("button", { name: "Aceitar" }).click();
+      await expect.poll(() => db.medicao.length).toBeGreaterThan(0);
+      await page.evaluate(() => { document.cookie = "_ga=1; path=/"; document.cookie = "_fbp=1; path=/"; });
+
+      await page.getByRole("button", { name: "Preferências de cookies" }).click();
+      await expect(aviso(page)).toBeInViewport({ ratio: 1 });
+      await foto(page, `preferencias-${largura}`);
+      await aviso(page).getByRole("button", { name: "Recusar" }).click();
+      await expect(aviso(page)).toHaveCount(0);
+      await expect(page.getByPlaceholder("Seu nome")).toHaveValue("Cliente Exemplo");
+      await expect(page.getByLabel("E-mail")).toHaveValue("cliente@exemplo.com");
+      expect(await page.evaluate(() => document.cookie)).not.toMatch(/_ga|_fbp/);
+
+      await enviar.click();
+      await expect(FINAL.captura(page)).toBeVisible();
+      const eventos = await page.evaluate((id) => {
+        const w = window as any;
+        return { desligado: w[`ga-disable-${id}`], ga: JSON.stringify((w.dataLayer ?? []).map((a: any) => Array.from(a))), meta: JSON.stringify((w.fbq?.queue ?? []).map((a: any) => Array.from(a))) };
+      }, IDS.gaId);
+      expect(eventos.desligado).toBe(true);
+      expect(eventos.ga).not.toContain("generate_lead");
+      expect(eventos.meta).not.toContain("Lead");
+      expect(eventos.meta).toContain('["consent","revoke"]');
+    });
+
+    for (const rota of ["captura", "bio"] as const) {
+      test(`${rota}: correção depois de envio sem resposta não é confirmada como enviada`, async ({ page }) => {
+        await page.clock.install();
+        const db = await preparar(page, {});
+        db.responder = false;
+        const enviar = await irAteContato(page, rota);
+        await enviar.click();
+        await expect.poll(() => db.pedidos.length).toBe(1);
+        await page.clock.fastForward(16_000);
+        const nome = rota === "captura" ? page.getByPlaceholder("Seu nome") : page.getByLabel("Seu nome");
+        await nome.fill("Cliente Corrigido");
+        await enviar.click();
+        await json(db.pedidos[0], 200, { duplicate: false, created: true });
+        const alerta = page.getByRole("alert");
+        await expect(alerta).toContainText("a correção não foi enviada");
+        await expect(FINAL[rota](page)).toHaveCount(0);
+        await expect(nome).toHaveValue("Cliente Corrigido");
+        await semDados(alerta.getByRole("link", { name: "Falar no WhatsApp" }));
+        await foto(page, `${rota}-correcao-${largura}`);
+
+        // reenviar: o banco reconhece o mesmo contato e não grava a correção
+        await enviar.click();
+        await expect.poll(() => db.pedidos.length).toBe(2);
+        await json(db.pedidos[1], 200, { duplicate: true });
+        await expect(alerta).toContainText("a correção não foi enviada");
+        await expect(FINAL[rota](page)).toHaveCount(0);
+      });
+    }
+
+    test("da bio para a anamnese os dados não vão no endereço; link antigo continua", async ({ page }) => {
+      await preparar(page, {});
+      const enviar = await irAteContato(page, "bio");
+      await enviar.click();
+      const link = page.getByRole("link", { name: "Responder anamnese completa" });
+      await expect(link).toHaveAttribute("href", "/anamnese?s=solar");
+      const enderecos: string[] = [];
+      page.on("request", (r) => r.isNavigationRequest() && enderecos.push(r.url()));
+      await link.click();
+      const conferir = async () => {
+        await page.getByRole("button", { name: /Continuar/ }).click();
+        await expect(page.getByPlaceholder("Seu nome")).toHaveValue("Cliente Exemplo");
+        await expect(page.getByLabel(/WhatsApp/)).toHaveValue("(82) 98888-7777");
+      };
+      await conferir();
+      expect(enderecos.join(" ")).not.toMatch(/Cliente|98888/);
+      expect(await page.evaluate(() => sessionStorage.getItem("quark_prefill"))).toBeNull();
+
+      await page.goto("/anamnese?s=solar&nome=Cliente%20Exemplo&tel=82988887777");
+      await conferir();
+    });
+  });
+}
