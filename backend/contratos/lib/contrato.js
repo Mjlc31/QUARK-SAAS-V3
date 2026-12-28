@@ -178,7 +178,12 @@ function montarCampos(input) {
 
   if (!doc.pj && !['f', 'm'].includes(d.cliente.genero)) avisos.push('gênero do cliente não informado: usando "inscrito/domiciliado"');
   const generoF = d.cliente.genero === 'f';
+  // CPF de quem assina pela CONTRATADA: fica só no servidor. Sem ele não sai contrato.
+  const repCpf = String(process.env.CONTRATO_REP_CPF || '').replace(/\D/g, '');
+  if (!cpfValido(repCpf)) throw new ErroValidacao('CPF do representante da Quark não configurado no servidor (CONTRATO_REP_CPF).');
+
   const campos = {
+    representante_cpf: repCpf.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/, '$1.$2.$3-$4'),
     cliente_nome: d.cliente.nome.trim().toUpperCase(),
     cliente_doc_tipo: doc.tipo,
     cliente_doc: doc.fmt,

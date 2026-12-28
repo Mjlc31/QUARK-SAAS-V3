@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { mapearPropostaParaContrato, paraDocumentoAssinatura, blocosAssinatura } = require('../lib/adapter');
 const { montarCampos } = require('../lib/contrato');
+process.env.CONTRATO_REP_CPF = '111.444.777-35'; // inventado
 
 // Formato real de uma proposta aceita no Supabase (dados fictícios)
 const proposta = {

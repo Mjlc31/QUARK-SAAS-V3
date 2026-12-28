@@ -9,6 +9,7 @@ const require = createRequire(import.meta.url);
 const exemplo = require('../contratos/exemplos/cliente-exemplo.json');
 
 const PROPOSTA = { id: 'p1', status: 'aceita', final_price: 33867, client_name: 'Cliente Exemplo da Silva', deleted_at: null, opportunity_id: null, lead_id: 'x', phone: '82999990000', inputs: { moduleQty: 23, modulePowerW: 710, inverterQty: 1, inverterBrand: 'SolPlanet', inverterPowerKw: 15 } };
+process.env.CONTRATO_REP_CPF = '111.444.777-35'; // inventado
 
 async function withApp(seed, fn, { pdf = null } = {}) {
   const fake = fakeDb(seed);
