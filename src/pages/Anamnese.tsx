@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode, useLayoutEffect } from "react";
 import { useSearchParams } from "react-router-dom";
 import { ArrowLeft, ArrowRight, Check, Loader2, Lock, MessageCircle, Pencil } from "lucide-react";
 import { cx } from "@/components/ui";
@@ -6,8 +6,8 @@ import { SERVICES, type ServiceId } from "@/lib/services";
 import { MACEIO_TARIFF } from "@/lib/defaults";
 import { brl, fmtNum } from "@/lib/pricing";
 import { whatsappUrl } from "@/lib/format";
-import { Chip, Logo, PublicBackdrop, PublicInput, SendError, maskPhone, phoneValid, submitPublicLead, trackConversion, usePublicCompany } from "@/components/public/shared";
-import { TrackingScripts } from "@/components/capture/tracking";
+import { Chip, Logo, PublicBackdrop, PublicInput, SendError, maskPhone, phoneValid, submitPublicLead, trackConversion, usePublicCompany, useSafeSend, SLOW_SEND } from "@/components/public/shared";
+import { CookiePrefs, TrackingScripts } from "@/components/capture/tracking";
 
 type StepId = "servicos" | "voce" | "energia" | "detalhes" | "decisao" | "revisao" | "pronto";
 
@@ -90,9 +90,18 @@ export default function Anamnese() {
   });
   const [step, setStep] = useState<StepId>("servicos");
   const [touched, setTouched] = useState<Partial<Record<StepId, boolean>>>({});
-  const [sending, setSending] = useState(false);
-  const [error, setError] = useState("");
+  const { sending, problem, send } = useSafeSend();
+  const error = problem === "sem-resposta" ? SLOW_SEND : problem ? "Não conseguimos enviar agora. Confira sua conexão e tente novamente." : "";
   const top = useRef<HTMLDivElement>(null);
+
+  // nome e telefone vindos da bio já foram lidos: saem do endereço antes de qualquer medição carregar
+  useLayoutEffect(() => {
+    const url = new URL(window.location.href);
+    if (!url.searchParams.has("nome") && !url.searchParams.has("tel")) return;
+    url.searchParams.delete("nome");
+    url.searchParams.delete("tel");
+    window.history.replaceState(window.history.state, "", url);
+  }, []);
 
   const set = <K extends keyof Answers>(k: K, v: Answers[K]) => setA((x) => ({ ...x, [k]: v }));
   const has = (id: ServiceId) => a.services.includes(id);
@@ -166,7 +175,7 @@ export default function Anamnese() {
     return Object.fromEntries(Object.entries(out).filter(([, v]) => (Array.isArray(v) ? v.length : v)));
   };
 
-  async function submit() {
+  function submit() {
     if (Object.keys(errors).length) {
       const firstBad = flow.find((s) => !stepValid(s));
       if (firstBad) {
@@ -175,10 +184,8 @@ export default function Anamnese() {
       }
       return;
     }
-    setSending(true);
-    setError("");
     const ans = answersPayload();
-    const ok = await submitPublicLead({
+    send(() => submitPublicLead({
       name: a.name.trim(),
       phone: a.phone,
       email: a.email,
@@ -196,11 +203,10 @@ export default function Anamnese() {
       answers: ans,
       owner: params.get("v"),
       website: a.website,
+    }), () => {
+      trackConversion(a.services[0] ?? "solar");
+      setStep("pronto");
     });
-    setSending(false);
-    if (!ok) return setError("Não conseguimos enviar agora. Confira sua conexão e tente novamente.");
-    trackConversion(a.services[0] ?? "solar");
-    setStep("pronto");
   }
 
   const wa = company.whatsapp || "";
@@ -472,7 +478,7 @@ export default function Anamnese() {
               )}
               {wa && (
                 <a
-                  href={whatsappUrl(wa, `Olá! Sou ${a.name.split(" ")[0]} e acabei de responder a anamnese da Quark.`)}
+                  href={whatsappUrl(wa, "Olá! Acabei de responder a anamnese da Quark.")}
                   target="_blank"
                   rel="noreferrer"
                   className="mt-8 flex h-14 w-full items-center justify-center gap-2 rounded-2xl bg-[#25D366] font-semibold text-[#062b14] shadow-[0_12px_40px_-12px_rgba(37,211,102,0.7)]"
@@ -482,6 +488,7 @@ export default function Anamnese() {
               )}
             </div>
           )}
+          {(step === "servicos" || step === "pronto") && <CookiePrefs metaPixelId={company.metaPixelId} gaId={company.gaId} />}
         </main>
 
         {step !== "pronto" && (

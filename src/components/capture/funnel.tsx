@@ -44,7 +44,8 @@ import { DEFAULT_CAPTURE, effectiveTariff, type CapturePrefs, type RoofKey } fro
 import { supabase } from "@/lib/supabaseClient";
 import { whatsappUrl } from "@/lib/format";
 import { maskPhone, phoneValid } from "@/lib/phone";
-import { SendError } from "@/components/public/shared";
+import { SendError, useSafeSend, SLOW_SEND } from "@/components/public/shared";
+import { CookiePrefs } from "./tracking";
 import { brl, fmtNum } from "@/lib/pricing";
 import { quickEstimate } from "@/lib/quick-estimate";
 import type { Segment } from "@/lib/types";
@@ -185,9 +186,9 @@ export function CaptureFunnel({ company }: { company: PublicCompany }) {
   const [last, setLast] = useState("mais1ano");
   const [services, setServices] = useState<string[]>([]);
   const [form, setForm] = useState({ name: "", phone: "", email: "", city: "", urgency: "" as Urgency | "", referred: "" as "" | "sim" | "nao", referrer: "", website: "" });
-  const [sending, setSending] = useState(false);
-  const [error, setError] = useState("");
-  const [sendFailed, setSendFailed] = useState(false);
+  const { sending, problem, send, reset } = useSafeSend();
+  const [invalid, setInvalid] = useState("");
+  const error = invalid || (problem === "sem-resposta" ? SLOW_SEND : problem ? "Não conseguimos enviar agora. Tente de novo ou chame no WhatsApp." : "");
 
   const brand = company.company_name || "Quark Energia";
   const flow = FLOWS[segment ?? "solar"];
@@ -237,13 +238,12 @@ export function CaptureFunnel({ company }: { company: PublicCompany }) {
     }
   };
 
-  const submit = async (e: React.FormEvent) => {
+  const submit = (e: React.FormEvent) => {
     e.preventDefault();
-    setSendFailed(false);
-    if (!phoneValid(form.phone)) return setError("Confira o WhatsApp: informe o DDD e o número (10 ou 11 dígitos).");
-    if (form.referred === "sim" && !form.referrer.trim()) return setError("Conte pra gente quem te indicou.");
-    setSending(true);
-    setError("");
+    reset();
+    if (!phoneValid(form.phone)) return setInvalid("Confira o WhatsApp: informe o DDD e o número (10 ou 11 dígitos).");
+    if (form.referred === "sim" && !form.referrer.trim()) return setInvalid("Conte pra gente quem te indicou.");
+    setInvalid("");
     const notes = [
       form.referred === "sim" ? `Indicação de: ${form.referrer.trim()}` : form.referred === "nao" ? "Sem indicação" : "",
       roof && `Telhado: ${roof}`,
@@ -255,48 +255,48 @@ export function CaptureFunnel({ company }: { company: PublicCompany }) {
       .join(" · ");
     const isSolar = segment === "solar" || segment === "ambos";
     // Vai direto para o CRM; bancos sem a migração nova caem na função antiga.
-    const crm = await supabase.rpc("create_crm_lead", { p: {
-        name: form.name,
-        phone: form.phone,
-        email: form.email,
-        city: form.city,
-        segment: segment === "ambos" ? "ambos" : segment,
-        services: segment === "ambos" ? ["solar", "save"] : [segment],
-        avg_bill: isSolar ? bill : "",
-        consumption_kwh: isSolar ? solar.consumption : "",
-        roof_type: roof,
-        temperature: form.urgency || "morno",
-        source: form.referred === "sim" ? "Indicação" : source === "Site" ? "Simulador" : source,
-        notes,
-        summary: summary(),
-        website: form.website,
-        answers: { simulacao: summary(), telhado: roof, prazo: URGENCY.find(([v]) => v === form.urgency)?.[1], indicacao: form.referred === "sim" ? form.referrer.trim() : "" },
-      }
+    const request = async () => {
+      const crm = await supabase.rpc("create_crm_lead", { p: {
+          name: form.name,
+          phone: form.phone,
+          email: form.email,
+          city: form.city,
+          segment: segment === "ambos" ? "ambos" : segment,
+          services: segment === "ambos" ? ["solar", "save"] : [segment],
+          avg_bill: isSolar ? bill : "",
+          consumption_kwh: isSolar ? solar.consumption : "",
+          roof_type: roof,
+          temperature: form.urgency || "morno",
+          source: form.referred === "sim" ? "Indicação" : source === "Site" ? "Simulador" : source,
+          notes,
+          summary: summary(),
+          website: form.website,
+          answers: { simulacao: summary(), telhado: roof, prazo: URGENCY.find(([v]) => v === form.urgency)?.[1], indicacao: form.referred === "sim" ? form.referrer.trim() : "" },
+        }
+      });
+      const res = !crm.error ? crm : await supabase.rpc("create_public_lead", { p: {
+          name: form.name,
+          phone: form.phone,
+          email: form.email,
+          city: form.city,
+          segment,
+          avg_bill: isSolar ? bill : "",
+          consumption_kwh: isSolar ? solar.consumption : "",
+          roof_type: roof,
+          temperature: form.urgency || "morno",
+          source: form.referred === "sim" ? "Indicação" : source,
+          notes,
+          website: form.website,
+          elapsed: Date.now() - startedAt.current,
+          sim: { km, kml, business, power, sessions, kwp, last, services },
+        }
+      });
+      return !!res && !res.error;
+    };
+    send(request, () => {
+      trackLead(segment, segment === "eletroposto" ? station.net + station.crossSell : segment === "save" ? ev.savingMonth : segment === "manutencao" ? maint.lossMonth : solar.monthlySavings);
+      go("pronto");
     });
-    const res = !crm.error ? crm : await supabase.rpc("create_public_lead", { p: {
-        name: form.name,
-        phone: form.phone,
-        email: form.email,
-        city: form.city,
-        segment,
-        avg_bill: isSolar ? bill : "",
-        consumption_kwh: isSolar ? solar.consumption : "",
-        roof_type: roof,
-        temperature: form.urgency || "morno",
-        source: form.referred === "sim" ? "Indicação" : source,
-        notes,
-        website: form.website,
-        elapsed: Date.now() - startedAt.current,
-        sim: { km, kml, business, power, sessions, kwp, last, services },
-      }
-    });
-    setSending(false);
-    if (!res || res.error) {
-      setSendFailed(true);
-      return setError("Não conseguimos enviar agora. Tente de novo ou chame no WhatsApp.");
-    }
-    trackLead(segment, segment === "eletroposto" ? station.net + station.crossSell : segment === "save" ? ev.savingMonth : segment === "manutencao" ? maint.lossMonth : solar.monthlySavings);
-    go("pronto");
   };
 
   const showBack = step !== "interesse" && step !== "pronto";
@@ -549,7 +549,7 @@ export function CaptureFunnel({ company }: { company: PublicCompany }) {
                 <input tabIndex={-1} autoComplete="off" className="hidden" value={form.website} onChange={(e) => setForm({ ...form, website: e.target.value })} aria-hidden />
 
                 {error &&
-                  (sendFailed ? (
+                  (!invalid ? (
                     // sem nome nem contato: o endereço do link pode ir para a medição de visitas
                     <SendError whatsapp={company.whatsapp} message={`Olá! Fiz a simulação no site (${summary() || "quero saber mais"}) e quero falar com um especialista.`}>
                       {error}
@@ -583,7 +583,7 @@ export function CaptureFunnel({ company }: { company: PublicCompany }) {
               {result}
               {company.whatsapp && (
                 <a
-                  href={whatsappUrl(company.whatsapp, `Olá! Sou ${form.name.trim().split(/\s+/)[0]}, fiz a simulação no site (${summary() || "quero saber mais"}) e quero falar com um especialista.`)}
+                  href={whatsappUrl(company.whatsapp, `Olá! Fiz a simulação no site (${summary() || "quero saber mais"}) e quero falar com um especialista.`)}
                   target="_blank"
                   rel="noreferrer"
                   className="ios-press mt-8 flex h-[54px] w-full items-center justify-center gap-2 rounded-[16px] bg-[#34C759] text-[17px] font-semibold text-white shadow-[0_10px_30px_-10px_rgba(52,199,89,0.8)]"
@@ -600,6 +600,7 @@ export function CaptureFunnel({ company }: { company: PublicCompany }) {
             {brand}
             {company.city ? ` · ${company.city}` : ""}
             {company.instagram ? ` · @${String(company.instagram).replace(/^@/, "")}` : ""}
+            <CookiePrefs metaPixelId={company.metaPixelId} gaId={company.gaId} />
           </footer>
         )}
       </div>
