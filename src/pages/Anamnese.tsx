@@ -6,7 +6,8 @@ import { SERVICES, type ServiceId } from "@/lib/services";
 import { MACEIO_TARIFF } from "@/lib/defaults";
 import { brl, fmtNum } from "@/lib/pricing";
 import { whatsappUrl } from "@/lib/format";
-import { Chip, Logo, PublicBackdrop, PublicInput, SendError, maskPhone, phoneValid, submitPublicLead, trackConversion, usePublicCompany, useSafeSend, SLOW_SEND } from "@/components/public/shared";
+import { Chip, Logo, PublicBackdrop, PublicInput, SendError, maskPhone, phoneValid, submitPublicLead, trackConversion, usePublicCompany, useSafeSend, SLOW_SEND, LOST_EDIT } from "@/components/public/shared";
+import { clearPrefill, readPrefill } from "@/lib/prefill";
 import { CookiePrefs, TrackingScripts } from "@/components/capture/tracking";
 
 type StepId = "servicos" | "voce" | "energia" | "detalhes" | "decisao" | "revisao" | "pronto";
@@ -86,16 +87,19 @@ export default function Anamnese() {
   const [params] = useSearchParams();
   const [a, setA] = useState<Answers>(() => {
     const s = (params.get("s") ?? "").split(",").filter((x): x is ServiceId => SERVICES.some((sv) => sv.id === x));
-    return { ...INITIAL, services: s, name: params.get("nome") ?? "", phone: maskPhone(params.get("tel") ?? "") };
+    // links antigos trazem nome e telefone no endereço; a bio passa pela aba
+    const bio = readPrefill();
+    return { ...INITIAL, services: s, name: params.get("nome") ?? bio.nome ?? "", phone: maskPhone(params.get("tel") ?? bio.tel ?? "") };
   });
   const [step, setStep] = useState<StepId>("servicos");
   const [touched, setTouched] = useState<Partial<Record<StepId, boolean>>>({});
-  const { sending, problem, send } = useSafeSend();
-  const error = problem === "sem-resposta" ? SLOW_SEND : problem ? "Não conseguimos enviar agora. Confira sua conexão e tente novamente." : "";
+  const { sending, problem, send } = useSafeSend(JSON.stringify({ ...a, consent: undefined })); // a caixa de autorização não é correção
+  const error = problem === "correcao" ? LOST_EDIT : problem === "sem-resposta" ? SLOW_SEND : problem ? "Não conseguimos enviar agora. Confira sua conexão e tente novamente." : "";
   const top = useRef<HTMLDivElement>(null);
 
   // nome e telefone vindos da bio já foram lidos: saem do endereço antes de qualquer medição carregar
   useLayoutEffect(() => {
+    clearPrefill();
     const url = new URL(window.location.href);
     if (!url.searchParams.has("nome") && !url.searchParams.has("tel")) return;
     url.searchParams.delete("nome");

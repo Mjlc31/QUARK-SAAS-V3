@@ -67,3 +67,22 @@ export function loadTracking(ids: TrackingIds, win: object = window, doc: Docume
     appendScript('https://connect.facebook.net/en_US/fbevents.js');
   }
 }
+
+const COOKIES_MEDICAO = /^(_ga|_gid|_gat|_fbp|_fbc)/;
+
+/** Apaga os cookies de medição do próprio domínio (e dos domínios acima, quando o navegador deixa). */
+function apagarCookies(doc: Document, host: string): void {
+  const nomes = doc.cookie.split(';').map((c) => c.split('=')[0].trim()).filter((n) => COOKIES_MEDICAO.test(n));
+  const partes = host.split('.');
+  const dominios = ['', ...partes.map((_, i) => `; domain=.${partes.slice(i).join('.')}`)];
+  for (const nome of nomes) for (const dominio of dominios) doc.cookie = `${nome}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/${dominio}`;
+}
+
+/** Aplica a escolha na hora, sem recarregar: aceite carrega (ou retoma); recusa para os envios e apaga os cookies. */
+export function applyConsent(accepted: boolean, ids: TrackingIds, win: object = window, doc: Document = document): void {
+  const w = win as TrackingWindow & Record<string, unknown> & { location?: { hostname: string } };
+  if (ids.ga4) w[`ga-disable-${ids.ga4}`] = !accepted; // desligamento oficial do gtag.js
+  w.fbq?.('consent', accepted ? 'grant' : 'revoke');
+  if (accepted) loadTracking(ids, win, doc);
+  else apagarCookies(doc, w.location?.hostname ?? '');
+}

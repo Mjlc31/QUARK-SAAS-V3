@@ -44,7 +44,8 @@ import { DEFAULT_CAPTURE, effectiveTariff, type CapturePrefs, type RoofKey } fro
 import { supabase } from "@/lib/supabaseClient";
 import { whatsappUrl } from "@/lib/format";
 import { maskPhone, phoneValid } from "@/lib/phone";
-import { SendError, useSafeSend, SLOW_SEND } from "@/components/public/shared";
+import { SendError, useSafeSend, SLOW_SEND, LOST_EDIT, leadOutcome } from "@/components/public/shared";
+import { getConsent } from "@/lib/consent";
 import { CookiePrefs } from "./tracking";
 import { brl, fmtNum } from "@/lib/pricing";
 import { quickEstimate } from "@/lib/quick-estimate";
@@ -69,6 +70,7 @@ export interface PublicCompany {
 
 /** Marca a conversão no Pixel da Meta e no Google Analytics, se estiverem configurados. */
 export function trackLead(segment: string | null, value: number) {
+  if (getConsent() !== "accepted") return;
   const w = window as unknown as { fbq?: (...a: unknown[]) => void; gtag?: (...a: unknown[]) => void };
   try {
     w.fbq?.("track", "Lead", { content_category: segment ?? "solar", value: Math.round(value), currency: "BRL" });
@@ -186,9 +188,9 @@ export function CaptureFunnel({ company }: { company: PublicCompany }) {
   const [last, setLast] = useState("mais1ano");
   const [services, setServices] = useState<string[]>([]);
   const [form, setForm] = useState({ name: "", phone: "", email: "", city: "", urgency: "" as Urgency | "", referred: "" as "" | "sim" | "nao", referrer: "", website: "" });
-  const { sending, problem, send, reset } = useSafeSend();
+  const { sending, problem, send, reset } = useSafeSend(JSON.stringify([form, segment, bill, roof, km, kml, business, power, sessions, kwp, last, services]));
   const [invalid, setInvalid] = useState("");
-  const error = invalid || (problem === "sem-resposta" ? SLOW_SEND : problem ? "Não conseguimos enviar agora. Tente de novo ou chame no WhatsApp." : "");
+  const error = invalid || (problem === "correcao" ? LOST_EDIT : problem === "sem-resposta" ? SLOW_SEND : problem ? "Não conseguimos enviar agora. Tente de novo ou chame no WhatsApp." : "");
 
   const brand = company.company_name || "Quark Energia";
   const flow = FLOWS[segment ?? "solar"];
@@ -291,7 +293,7 @@ export function CaptureFunnel({ company }: { company: PublicCompany }) {
           sim: { km, kml, business, power, sessions, kwp, last, services },
         }
       });
-      return !!res && !res.error;
+      return !!res && !res.error && leadOutcome(res.data);
     };
     send(request, () => {
       trackLead(segment, segment === "eletroposto" ? station.net + station.crossSell : segment === "save" ? ev.savingMonth : segment === "manutencao" ? maint.lossMonth : solar.monthlySavings);
