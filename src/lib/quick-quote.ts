@@ -4,6 +4,8 @@
  * no cartão (até 18x) e financiamento (até 72x) para geração de criativos de venda.
  */
 
+import { fioBFactor, solarBill } from './pricing.ts';
+
 export const INVERTER_SIZES = [2, 3, 3.6, 4, 5, 6, 7, 8, 10, 12, 15, 20, 25, 30, 36, 40, 50, 60, 75, 100];
 const MODULE_AREA_M2 = 2.4;
 const DEFAULT_PR = 0.80; // Performance ratio padrão
@@ -92,7 +94,7 @@ export function fmtNum(v: number, digits = 0): string {
 }
 
 /** Motor de cálculo do orçamento rápido */
-export function quickQuote(q: QuickQuoteInput) {
+export function quickQuote(q: QuickQuoteInput, startYear = new Date().getFullYear()) {
   const modules = q.modules > 0 ? Math.round(q.modules) : modulesFor(q.consumptionKwh, q.moduleW, q.sunHours);
   const kwp = (modules * q.moduleW) / 1000;
   const inverterKw = q.inverterKw > 0 ? q.inverterKw : inverterFor(kwp);
@@ -112,24 +114,39 @@ export function quickQuote(q: QuickQuoteInput) {
   const billBefore = q.consumptionKwh * q.tariff + q.publicLighting;
   const availabilityKwh = q.connectionType === 'mono' ? 30 : q.connectionType === 'bi' ? 50 : 100;
 
-  // Excedente compensado e custo de disponibilidade
-  const selfConsumedKwh = Math.min(monthlyGeneration * 0.35, q.consumptionKwh);
-  const gridKwh = q.consumptionKwh - selfConsumedKwh;
-  const injectedKwh = monthlyGeneration - selfConsumedKwh;
-  const compensatedKwh = Math.min(injectedKwh, gridKwh);
+  // Conta com solar ano a ano: o percentual do Fio B sobe (Lei 14.300); tarifa constante.
+  const billAfterIn = (year: number) =>
+    solarBill({
+      consumption: q.consumptionKwh,
+      generation: monthlyGeneration,
+      tariff: q.tariff,
+      fioB: q.fioBTariff,
+      fioBPct: fioBFactor(year),
+      selfPct: 0.35,
+      availabilityKwh,
+      publicLighting: q.publicLighting,
+    }).total;
+  const annualSavingsIn = (year: number) => Math.max(0, billBefore - billAfterIn(year)) * 12;
 
-  const energyCharge = (gridKwh - compensatedKwh) * q.tariff;
-  const fioBCharge = compensatedKwh * q.fioBTariff * 0.60; // 60% Fio B em 2026
-  const minimum = availabilityKwh * q.tariff;
-  const minimumTopUp = Math.max(0, minimum - energyCharge - fioBCharge);
-  const billAfter = energyCharge + fioBCharge + minimumTopUp + q.publicLighting;
-
+  // Valores mostrados de conta e economia: 1º ano
+  const billAfter = billAfterIn(startYear);
   const monthlySavings = Math.max(0, billBefore - billAfter);
   const annualSavings = monthlySavings * 12;
-  const savings25y = annualSavings * 25 * 0.95; // considerando 0.5% degradação média
 
-  // Payback simples em anos
-  const paybackYears = cashPrice > 0 && annualSavings > 0 ? Number((cashPrice / annualSavings).toFixed(1)) : 0;
+  let total25 = 0;
+  for (let y = 0; y < 25; y++) total25 += annualSavingsIn(startYear + y);
+  const savings25y = total25 * 0.95; // considerando 0.5% degradação média
+
+  // Retorno: quando a soma ano a ano alcança o preço à vista
+  let paybackYears = 0;
+  for (let y = 0, paid = 0; cashPrice > 0 && y < 100; y++) {
+    const saved = annualSavingsIn(startYear + y);
+    if (saved > 0 && paid + saved >= cashPrice) {
+      paybackYears = Number((y + (cashPrice - paid) / saved).toFixed(1));
+      break;
+    }
+    paid += saved;
+  }
 
   // Parcelamentos
   const financing = price > 0 && q.financingMonths > 0 ? pmt(price, q.financingRate, q.financingMonths) : 0;

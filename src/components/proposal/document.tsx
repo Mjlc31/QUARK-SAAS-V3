@@ -295,7 +295,7 @@ export function ProposalDocument({ data, token }: { data: PublicProposal; token:
                   </Explain>
                   <Explain title="O que é o fio B?">
                     É a parte da tarifa que remunera os fios da distribuidora. Pela Lei 14.300, quem instala energia solar a partir de 2023 paga uma fração dele sobre a
-                    energia compensada pelos créditos: {fmtNum(energy.fioBPct * 100)}% em {startYear}, chegando a 100% em 2029. Esse custo já está no cálculo.
+                    energia compensada pelos créditos: {fmtNum(energy.fioBPct * 100)}% em {startYear}. Sobe até 90% em 2028. A partir de 2029 a ANEEL ainda vai definir a regra; no cálculo usamos 100%. Esse custo já está no cálculo.
                   </Explain>
                 </div>
               </div>
