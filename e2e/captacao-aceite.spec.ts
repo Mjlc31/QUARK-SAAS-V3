@@ -226,6 +226,41 @@ for (const [largura, altura] of [[390, 844], [1280, 800]]) {
       });
     }
 
+    for (const rota of ["captura", "anamnese", "bio"] as const) {
+      test(`${rota}: contato que já existia, correção não é confirmada nem no segundo toque`, async ({ page }) => {
+        await page.clock.install();
+        const db = await preparar(page, {});
+        db.responder = false;
+        const enviar = await irAteContato(page, rota);
+        await enviar.click();
+        await expect.poll(() => db.pedidos.length).toBe(1);
+        await page.clock.fastForward(16_000);
+        if (rota === "anamnese") {
+          await page.getByRole("button", { name: /Contato/ }).click();
+          await page.getByPlaceholder("Seu nome").fill("Cliente Corrigido");
+          for (let i = 0; i < 8 && !(await enviar.isVisible()); i++) {
+            await page.getByRole("button", { name: /Continuar/ }).click();
+            await page.clock.runFor(600);
+          }
+        } else await page.getByLabel(rota === "bio" ? "Seu nome" : "Nome", { exact: true }).fill("Cliente Corrigido");
+        await enviar.click();
+        await json(db.pedidos[0], 200, { duplicate: true });
+        const alerta = page.getByRole("alert");
+        await expect(alerta).toContainText("a correção não foi enviada");
+
+        for (const tentativa of [2, 3]) {
+          await enviar.click();
+          await expect.poll(() => db.pedidos.length).toBe(tentativa);
+          const resposta = page.waitForResponse(/create_crm_lead/);
+          await json(db.pedidos[tentativa - 1], 200, { duplicate: true });
+          await resposta;
+          await expect(enviar).toBeEnabled();
+          await expect(alerta).toContainText("a correção não foi enviada");
+          await expect(FINAL[rota](page)).toHaveCount(0);
+        }
+      });
+    }
+
     test("da bio para a anamnese os dados não vão no endereço; link antigo continua", async ({ page }) => {
       await preparar(page, {});
       const enviar = await irAteContato(page, "bio");

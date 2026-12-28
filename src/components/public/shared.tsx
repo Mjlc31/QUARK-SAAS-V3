@@ -111,7 +111,8 @@ export function useSafeSend(dados: string) {
         }
         const naoGravada = atual.current !== enviado || (r === "repetido" && anterior.current !== null && anterior.current !== enviado);
         if (naoGravada) {
-          if (r === "ok") anterior.current = enviado;
+          // "repetido" não gravou nada: guarda também, senão o próximo toque passaria como confirmado
+          anterior.current = r === "ok" ? enviado : (anterior.current ?? enviado);
           return setProblem("correcao");
         }
         setProblem("");
