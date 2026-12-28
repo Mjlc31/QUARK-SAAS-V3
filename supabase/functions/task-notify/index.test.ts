@@ -45,7 +45,7 @@ Deno.test('claim: só com notified_at vazio e sem envio em andamento (ou claim v
 });
 
 Deno.test('normalizePhone: aceita com ou sem DDI, rejeita sem DDD', () => {
-  assertEquals(normalizePhone('(82) 99323-6678'), '5582900000002');
+  assertEquals(normalizePhone('(82) 90000-0002'), '5582900000002');
   assertEquals(normalizePhone('5582900000002'), '5582900000002');
   assertEquals(normalizePhone('12345'), null);
   assertEquals(normalizePhone(null), null);
