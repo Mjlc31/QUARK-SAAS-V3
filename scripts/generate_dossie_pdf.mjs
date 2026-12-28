@@ -695,7 +695,7 @@ const htmlContent = `<!DOCTYPE html>
           </div>
           <div class="browser-url">http://localhost:5174/ <span>(Dashboard Executivo)</span></div>
         </div>
-        <img src="/docs_screenshots/01_dashboard.png" class="browser-img" style="height: 58mm;">
+        <img src="docs_screenshots/01_dashboard.png" class="browser-img" style="height: 58mm;">
       </div>
 
       <!-- Screenshot 2: CRM -->
@@ -708,7 +708,7 @@ const htmlContent = `<!DOCTYPE html>
           </div>
           <div class="browser-url">http://localhost:5174/crm <span>(Funil de Leads & Oportunidades)</span></div>
         </div>
-        <img src="/docs_screenshots/02_crm.png" class="browser-img" style="height: 58mm;">
+        <img src="docs_screenshots/02_crm.png" class="browser-img" style="height: 58mm;">
       </div>
 
       <div class="grid-2">
@@ -768,7 +768,7 @@ const htmlContent = `<!DOCTYPE html>
           </div>
           <div class="browser-url">http://localhost:5174/calculator <span>(Calculadora & Motor Solar)</span></div>
         </div>
-        <img src="/docs_screenshots/04_calculadora.png" class="browser-img" style="height: 58mm;">
+        <img src="docs_screenshots/04_calculadora.png" class="browser-img" style="height: 58mm;">
       </div>
 
       <!-- Screenshot 2: Propostas -->
@@ -781,7 +781,7 @@ const htmlContent = `<!DOCTYPE html>
           </div>
           <div class="browser-url">http://localhost:5174/propostas <span>(Central de Propostas Solares)</span></div>
         </div>
-        <img src="/docs_screenshots/03_propostas.png" class="browser-img" style="height: 58mm;">
+        <img src="docs_screenshots/03_propostas.png" class="browser-img" style="height: 58mm;">
       </div>
 
       <div class="grid-2">
@@ -841,7 +841,7 @@ const htmlContent = `<!DOCTYPE html>
           </div>
           <div class="browser-url">http://localhost:5174/follow-up <span>(Kanban de Obras & Engenharia)</span></div>
         </div>
-        <img src="/docs_screenshots/05_followup.png" class="browser-img" style="height: 58mm;">
+        <img src="docs_screenshots/05_followup.png" class="browser-img" style="height: 58mm;">
       </div>
 
       <!-- Screenshot 2: Clientes -->
@@ -854,7 +854,7 @@ const htmlContent = `<!DOCTYPE html>
           </div>
           <div class="browser-url">http://localhost:5174/clientes <span>(Catálogo Unificado de Clientes)</span></div>
         </div>
-        <img src="/docs_screenshots/06_clientes.png" class="browser-img" style="height: 58mm;">
+        <img src="docs_screenshots/06_clientes.png" class="browser-img" style="height: 58mm;">
       </div>
 
       <div class="grid-2">
@@ -917,7 +917,7 @@ const htmlContent = `<!DOCTYPE html>
           </div>
           <div class="browser-url">http://localhost:5174/financeiro <span>(DRE & Fluxo de Caixa Auditado)</span></div>
         </div>
-        <img src="/docs_screenshots/07_financeiro.png" class="browser-img" style="height: 58mm;">
+        <img src="docs_screenshots/07_financeiro.png" class="browser-img" style="height: 58mm;">
       </div>
 
       <!-- Screenshot 2: Contratos -->
@@ -930,7 +930,7 @@ const htmlContent = `<!DOCTYPE html>
           </div>
           <div class="browser-url">http://localhost:5174/contratos <span>(Central de Contratos Solares)</span></div>
         </div>
-        <img src="/docs_screenshots/11_contratos.png" class="browser-img" style="height: 58mm;">
+        <img src="docs_screenshots/11_contratos.png" class="browser-img" style="height: 58mm;">
       </div>
 
       <div class="grid-2">
@@ -990,7 +990,7 @@ const htmlContent = `<!DOCTYPE html>
           </div>
           <div class="browser-url">http://localhost:5174/utility-robot <span>(QuarkBot RPA · Captura de Faturas)</span></div>
         </div>
-        <img src="/docs_screenshots/08_utility_robot.png" class="browser-img" style="height: 58mm;">
+        <img src="docs_screenshots/08_utility_robot.png" class="browser-img" style="height: 58mm;">
       </div>
 
       <!-- Screenshot 2: Prospecção B2B -->
@@ -1003,7 +1003,7 @@ const htmlContent = `<!DOCTYPE html>
           </div>
           <div class="browser-url">http://localhost:5174/prospeccao <span>(Radar de Prospecção B2B Solar)</span></div>
         </div>
-        <img src="/docs_screenshots/12_prospeccao.png" class="browser-img" style="height: 58mm;">
+        <img src="docs_screenshots/12_prospeccao.png" class="browser-img" style="height: 58mm;">
       </div>
 
       <div class="grid-2">
@@ -1063,7 +1063,7 @@ const htmlContent = `<!DOCTYPE html>
           </div>
           <div class="browser-url">http://localhost:5174/intelligence <span>(CRM de Inteligência Fotovoltaica)</span></div>
         </div>
-        <img src="/docs_screenshots/10_intelligence.png" class="browser-img" style="height: 58mm;">
+        <img src="docs_screenshots/10_intelligence.png" class="browser-img" style="height: 58mm;">
       </div>
 
       <!-- Screenshot 2: Reports BI -->
@@ -1076,7 +1076,7 @@ const htmlContent = `<!DOCTYPE html>
           </div>
           <div class="browser-url">http://localhost:5174/reports <span>(Business Intelligence & Análise de CAC/LTV)</span></div>
         </div>
-        <img src="/docs_screenshots/09_reports.png" class="browser-img" style="height: 58mm;">
+        <img src="docs_screenshots/09_reports.png" class="browser-img" style="height: 58mm;">
       </div>
 
       <div class="grid-2">
@@ -1136,7 +1136,7 @@ const htmlContent = `<!DOCTYPE html>
           </div>
           <div class="browser-url">http://localhost:5174/portal <span>(Portal do Cliente · Visão Geral)</span></div>
         </div>
-        <img src="/docs_screenshots/13_portal_dashboard.png" class="browser-img" style="height: 58mm;">
+        <img src="docs_screenshots/13_portal_dashboard.png" class="browser-img" style="height: 58mm;">
       </div>
 
       <!-- Screenshot 2: Portal Tracking -->
@@ -1149,7 +1149,7 @@ const htmlContent = `<!DOCTYPE html>
           </div>
           <div class="browser-url">http://localhost:5174/portal/tracking <span>(Linha do Tempo da Obra)</span></div>
         </div>
-        <img src="/docs_screenshots/14_portal_tracking.png" class="browser-img" style="height: 58mm;">
+        <img src="docs_screenshots/14_portal_tracking.png" class="browser-img" style="height: 58mm;">
       </div>
 
       <div class="grid-2">
@@ -1211,7 +1211,7 @@ const htmlContent = `<!DOCTYPE html>
           </div>
           <div class="browser-url">http://localhost:5174/portal/shop <span>(Loja Quark Points & Indicação)</span></div>
         </div>
-        <img src="/docs_screenshots/15_portal_shop.png" class="browser-img" style="height: 58mm;">
+        <img src="docs_screenshots/15_portal_shop.png" class="browser-img" style="height: 58mm;">
       </div>
 
       <!-- Screenshot 2: Portal Tickets -->
@@ -1224,7 +1224,7 @@ const htmlContent = `<!DOCTYPE html>
           </div>
           <div class="browser-url">http://localhost:5174/portal/tickets <span>(Central de Chamados Técnicos)</span></div>
         </div>
-        <img src="/docs_screenshots/16_portal_tickets.png" class="browser-img" style="height: 58mm;">
+        <img src="docs_screenshots/16_portal_tickets.png" class="browser-img" style="height: 58mm;">
       </div>
 
       <div class="grid-2">
@@ -1343,7 +1343,7 @@ const htmlContent = `<!DOCTYPE html>
           </p>
         </div>
         <div style="text-align: center; display: flex; flex-direction: column; align-items: center;">
-          <img src="/brand/assinatura.png" alt="Assinatura" style="height: 11mm; object-fit: contain; margin-bottom: 1mm;">
+          <img src="../public/brand/assinatura.png" alt="Assinatura" style="height: 11mm; object-fit: contain; margin-bottom: 1mm;">
           <div style="font-size: 6.8pt; font-weight: 700; color: #ffffff;">Arthur Duda de Moraes</div>
           <div style="font-size: 5.8pt; color: #84cc16;">Quark Engenharia & Energia</div>
           <div style="font-size: 5.2pt; color: #64748b; font-family: 'JetBrains Mono', monospace;">CREA/AL · Responsável Técnico</div>
@@ -1360,5 +1360,7 @@ const htmlContent = `<!DOCTYPE html>
 </html>
 `;
 
-fs.writeFileSync(path.resolve('public/dossie_quark_saas.html'), htmlContent, 'utf-8');
-console.log('✅ public/dossie_quark_saas.html gerado com sucesso!');
+// Material interno: fica fora de public/ e do git. As imagens vão em docs_privado/docs_screenshots/.
+fs.mkdirSync(path.resolve('docs_privado'), { recursive: true });
+fs.writeFileSync(path.resolve('docs_privado/dossie_quark_saas.html'), htmlContent, 'utf-8');
+console.log('✅ docs_privado/dossie_quark_saas.html gerado com sucesso!');
