@@ -8,6 +8,10 @@ import { useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '../../lib/supabaseClient';
 import { usePortal } from '../../contexts/PortalContext';
+import { NaoEnviado } from '../../components/portal/NaoEnviado';
+import { lerLista, mesmoPedido, removerDaLista } from '../../lib/portalPendentes';
+
+const GUARDADOS = 'quark_maintenance_services';
 
 const mockServices = [
   { 
@@ -67,7 +71,9 @@ const PortalPayments: React.FC = () => {
 
   const [selectedService, setSelectedService] = useState<any>(null);
   const [showToast, setShowToast] = useState(false);
-  const [toastMessage, setToastMessage] = useState('Solicitação enviada com sucesso! Em breve enviaremos o orçamento no seu WhatsApp.');
+  const [sendError, setSendError] = useState(false);
+  const [resending, setResending] = useState<string | null>(null);
+  const [resendFailed, setResendFailed] = useState<string | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
   const [expandedFaq, setExpandedFaq] = useState<number | null>(null);
 
@@ -75,63 +81,88 @@ const PortalPayments: React.FC = () => {
   const [roofType, setRoofType] = useState('Cerâmica');
   const [problemDescription, setProblemDescription] = useState('');
 
-  // Busca histórico de ordens de serviço do cliente em maintenance_services
-  const { data: servicesHistory = [], isLoading: loadingHistory } = useQuery({
+  // Histórico: só o que o banco devolve
+  const { data: servicesHistory = [], isLoading: loadingHistory, isError: historyError, refetch: refetchHistory } = useQuery({
     queryKey: ['portal-client-services', client?.id, client?.name],
     queryFn: async () => {
-      let localList: any[] = [];
-      try {
-        const rawMaint = localStorage.getItem('quark_maintenance_services');
-        if (rawMaint) {
-          const parsed = JSON.parse(rawMaint);
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            localList = parsed.filter((s: any) => 
-              (client?.id && s.client_id === client.id) ||
-              (client?.name && s.client_name && s.client_name.toLowerCase().includes(client.name.toLowerCase())) ||
-              (s.notes && s.notes.includes(client?.name || ''))
-            );
-          }
-        }
-      } catch (e) {}
+      let query = supabase
+        .from('maintenance_services')
+        .select('*')
+        .order('created_at', { ascending: false });
 
-      if (!client?.id && !client?.name) {
-        return localList;
+      if (client?.id) {
+        const cleanName = (client.name || '').replace(/"/g, '');
+        query = query.or(`client_id.eq.${client.id},notes.ilike."%${cleanName}%"`);
       }
 
-      try {
-        let query = supabase
-          .from('maintenance_services')
-          .select('*')
-          .order('created_at', { ascending: false });
-
-        if (client?.id) {
-          const cleanName = (client.name || '').replace(/"/g, '');
-          query = query.or(`client_id.eq.${client.id},notes.ilike."%${cleanName}%"`);
-        } else if (client?.name) {
-          query = query.ilike('notes', `%${client.name}%`);
-        }
-
-        const timeoutPromise = new Promise<never>((_, rej) => setTimeout(() => rej(new Error('timeout')), 1000));
-        const res: any = await Promise.race([query, timeoutPromise]);
-        const data = res?.data;
-
-        if (data && data.length > 0) {
-          const combined = [...localList];
-          data.forEach((d: any) => {
-            if (!combined.some(c => c.id === d.id)) combined.push(d);
-          });
-          return combined;
-        }
-      } catch (err) {
-        console.warn('[PortalPayments] Falha ao carregar serviços remotos:', err);
-      }
-
-      return localList;
+      const { data, error } = await query;
+      if (error) throw error;
+      return data || [];
     },
-    enabled: true,
+    enabled: !!client?.id,
+    retry: 1,
   });
 
+  // Guardados neste aparelho que o banco não tem. Só dá para afirmar depois que o histórico carregou.
+  const meus = lerLista(GUARDADOS).filter((s: any) => client?.id && s.client_id === client.id && /^srv(-|_rdm_)/.test(s.id));
+  const pendentes = loadingHistory || historyError ? [] : meus.filter(
+    (s: any) => !servicesHistory.some((r: any) => r.service_type === s.service_type && r.notes === s.notes && mesmoPedido(r, s)),
+  );
+
+  /** Grava o pedido e só devolve true quando o banco confirma. */
+  const gravarPedido = async (pedido: { service_type: string; price: number; notes: string }) => {
+    const nowIso = new Date().toISOString();
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(), 15000);
+    try {
+      const { error } = await supabase
+        .from('maintenance_services')
+        .insert({
+          client_id: client?.id || null,
+          user_id: client?.auth_user_id || null,
+          service_type: pedido.service_type,
+          status: 'pendente',
+          price: pedido.price,
+          cost: 0,
+          technician: 'Equipe Técnica Quark',
+          notes: pedido.notes,
+          before_photos: [],
+          after_photos: [],
+          created_at: nowIso,
+          updated_at: nowIso,
+        })
+        .abortSignal(abort.signal);
+      if (error) console.error('[PortalPayments] Pedido não gravado:', error.message);
+      return !error;
+    } catch (error) {
+      console.error('[PortalPayments] Pedido não gravado:', error);
+      return false;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  const avisarSucesso = () => {
+    queryClient.invalidateQueries({ queryKey: ['portal-client-services'] });
+    queryClient.invalidateQueries({ queryKey: ['maintenance_services'] });
+    setShowToast(true);
+    setTimeout(() => setShowToast(false), 5000);
+  };
+
+  const reenviar = async (s: any) => {
+    setResending(s.id);
+    setResendFailed(null);
+    if (await gravarPedido(s)) {
+      removerDaLista(GUARDADOS, [s.id]);
+      avisarSucesso();
+    } else {
+      setResendFailed(s.id);
+    }
+    setResending(null);
+  };
+
   const handleHire = (service: any) => {
+    setSendError(false);
     setSelectedService(service);
   };
 
@@ -149,99 +180,25 @@ const PortalPayments: React.FC = () => {
       `Telhado: ${roofType}. ` +
       (problemDescription ? `Observações: ${problemDescription.trim()}` : '');
 
-    try {
-      const nowIso = new Date().toISOString();
-      const newServiceOrder = {
-        id: `srv-${Date.now()}`,
-        client_id: client?.id || 'cli_portal',
-        client_name: clientName,
-        service_type: serviceType,
-        status: 'pendente',
-        price: estimatedPrice,
-        cost: 0,
-        technician: 'Equipe Técnica Quark',
-        notes: fullNotes,
-        before_photos: [],
-        after_photos: [],
-        created_at: nowIso,
-        updated_at: nowIso,
-      };
-
-      try {
-        const rawMaint = localStorage.getItem('quark_maintenance_services');
-        const list = rawMaint ? JSON.parse(rawMaint) : [];
-        localStorage.setItem('quark_maintenance_services', JSON.stringify([newServiceOrder, ...list]));
-      } catch (err) {}
-
-      // 1. Tenta envio via API do backend
-      let saved = false;
-      try {
-        const response = await fetch('/api/maintenance/services', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            client_id: client?.id || null,
-            client_name: clientName,
-            service_type: serviceType,
-            status: 'pendente',
-            price: estimatedPrice,
-            technician: 'Equipe Técnica Quark',
-            notes: fullNotes,
-          }),
-        });
-
-        if (response.ok) {
-          saved = true;
-        }
-      } catch (httpErr) {
-        console.warn('[PortalPayments] Falha na API HTTP, tentando fallback Supabase:', httpErr);
-      }
-
-      // 2. Fallback direto Supabase se não salvou pela API
-      if (!saved) {
-        const nowIso = new Date().toISOString();
-        const { error: insertError } = await supabase
-          .from('maintenance_services')
-          .insert({
-            client_id: client?.id || null,
-            user_id: client?.auth_user_id || null,
-            service_type: serviceType,
-            status: 'pendente',
-            price: estimatedPrice,
-            cost: 0,
-            technician: 'Equipe Técnica Quark',
-            notes: fullNotes,
-            before_photos: [],
-            after_photos: [],
-            created_at: nowIso,
-            updated_at: nowIso,
-          });
-
-        if (insertError) {
-          console.error('[PortalPayments] Erro no fallback Supabase:', insertError);
-        }
-      }
-
-      // Invalida cache de serviços para atualizar tabela imediatamente
-      queryClient.invalidateQueries({ queryKey: ['portal-client-services'] });
-      queryClient.invalidateQueries({ queryKey: ['maintenance_services'] });
-
-      setSelectedService(null);
-      setPanelCount('');
-      setRoofType('Cerâmica');
-      setProblemDescription('');
-      setToastMessage('Solicitação enviada com sucesso! Em breve nossa equipe entrará em contato via WhatsApp para confirmar o agendamento.');
-      setShowToast(true);
-      setTimeout(() => setShowToast(false), 5000);
-    } catch (error) {
-      console.error('[PortalPayments] Erro geral ao solicitar serviço:', error);
-      setToastMessage('Sua solicitação foi registrada! Entraremos em contato em breve.');
-      setShowToast(true);
-      setTimeout(() => setShowToast(false), 5000);
-    } finally {
-      setIsProcessing(false);
+    setSendError(false);
+    const saved = await gravarPedido({ service_type: serviceType, price: estimatedPrice, notes: fullNotes });
+    setIsProcessing(false);
+    // Falhou: o formulário continua aberto, com o que foi digitado
+    if (!saved) {
+      setSendError(true);
+      return;
     }
+
+    setSelectedService(null);
+    setPanelCount('');
+    setRoofType('Cerâmica');
+    setProblemDescription('');
+    avisarSucesso();
   };
+
+  const mensagemWhatsApp = () =>
+    `Olá! Quero solicitar o serviço: ${selectedService?.title}.\nNome: ${client?.name || ''}\nPainéis: ${panelCount || 'não informado'}\nTelhado: ${roofType}` +
+    (problemDescription.trim() ? `\nObservações: ${problemDescription.trim()}` : '');
 
   const getStatusBadge = (status: string) => {
     switch (status) {
@@ -380,6 +337,23 @@ const PortalPayments: React.FC = () => {
           ))}
         </div>
 
+        {pendentes.length > 0 && (
+          <section className="space-y-3" data-testid="nao-chegou" aria-label="Pedidos que não chegaram">
+            {pendentes.map((s: any) => (
+              <NaoEnviado
+                key={s.id}
+                titulo={`${resendFailed === s.id ? 'Ainda não foi. ' : ''}Este pedido não chegou à Quark: ${formatServiceTitle(s.service_type)}`}
+                detalhe={s.notes}
+                whatsapp={`Olá! Meu pedido pelo portal não chegou.\n${s.notes}`}
+                // resgate com pontos tem outro fluxo: só pelo WhatsApp
+                onRetry={s.id.startsWith('srv-') ? () => reenviar(s) : undefined}
+                enviando={resending === s.id}
+                retryLabel="Reenviar"
+              />
+            ))}
+          </section>
+        )}
+
         {/* Histórico Real de Serviços e Pagamentos */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
           {/* History Table */}
@@ -409,6 +383,13 @@ const PortalPayments: React.FC = () => {
                       <tr>
                         <td colSpan={4} className="py-6 text-center text-zinc-500">
                           Carregando histórico...
+                        </td>
+                      </tr>
+                    ) : historyError ? (
+                      <tr>
+                        <td colSpan={4} className="py-6 text-center text-rose-300">
+                          Não foi possível carregar o histórico.{' '}
+                          <button onClick={() => refetchHistory()} className="min-h-11 font-bold underline">Tentar de novo</button>
                         </td>
                       </tr>
                     ) : servicesHistory.length === 0 ? (
@@ -496,13 +477,13 @@ const PortalPayments: React.FC = () => {
               animate={{ opacity: 1 }} 
               exit={{ opacity: 0 }} 
               className="absolute inset-0 bg-black/75 backdrop-blur-sm" 
-              onClick={() => setSelectedService(null)} 
+              onClick={() => !isProcessing && setSelectedService(null)} 
             />
             <motion.div 
               initial={{ scale: 0.95, opacity: 0 }} 
               animate={{ scale: 1, opacity: 1 }} 
               exit={{ scale: 0.95, opacity: 0 }} 
-              className="relative w-full max-w-md bg-[#0c1222] border border-zinc-800 rounded-2xl shadow-2xl p-6"
+              className="relative max-h-[90dvh] w-full max-w-md overflow-y-auto bg-[#0c1222] border border-zinc-800 rounded-2xl shadow-2xl p-6"
             >
               <h3 className="text-xl font-bold text-white mb-1">Solicitar Serviço</h3>
               <p className="text-xs text-zinc-400 mb-5">
@@ -546,6 +527,12 @@ const PortalPayments: React.FC = () => {
                 </div>
               </div>
 
+              {sendError && (
+                <div className="mb-4">
+                  <NaoEnviado titulo="Não conseguimos enviar seu pedido. O que você digitou continua aqui." whatsapp={mensagemWhatsApp()} onRetry={submitRequest} enviando={isProcessing} />
+                </div>
+              )}
+
               <div className="flex gap-3">
                 <button 
                   onClick={() => setSelectedService(null)} 
@@ -577,7 +564,7 @@ const PortalPayments: React.FC = () => {
             className="fixed bottom-6 right-6 max-w-md bg-zinc-900 border border-lime-500/50 text-white px-5 py-4 rounded-2xl shadow-2xl font-medium text-xs flex items-center gap-3 z-[110]"
           >
             <CheckCircle2 size={18} className="text-lime-400 shrink-0" />
-            <span>{toastMessage}</span>
+            <span>Solicitação enviada com sucesso! Em breve nossa equipe entrará em contato via WhatsApp para confirmar o agendamento.</span>
           </motion.div>
         )}
       </AnimatePresence>
