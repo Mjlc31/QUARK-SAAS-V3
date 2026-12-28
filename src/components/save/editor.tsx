@@ -200,6 +200,8 @@ export function SaveEditor({ proposal, initialLeadId }: { proposal?: Proposal; i
         final_price: nFinite(result.finalPrice),
         valid_until: current.current?.valid_until && current.current.status !== "rascunho" ? current.current.valid_until : addDays(inputs.validityDays),
         updated_at: new Date().toISOString(),
+        // Sem status, o save_proposal do banco grava orçamento novo como "enviada".
+        ...(current.current ? {} : { status: "rascunho" as const }),
         ...opts.extra,
       };
       const sb = supabase();
