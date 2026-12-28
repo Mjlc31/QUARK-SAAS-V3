@@ -4,6 +4,10 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../../lib/supabaseClient';
 import { usePortal } from '../../contexts/PortalContext';
+import { NaoEnviado } from '../../components/portal/NaoEnviado';
+import { lerLista, mesmoPedido, removerDaLista } from '../../lib/portalPendentes';
+
+const GUARDADOS = 'quark_support_tickets';
 
 const PortalTickets: React.FC = () => {
   const navigate = useNavigate();
@@ -19,6 +23,15 @@ const PortalTickets: React.FC = () => {
   const [newCategory, setNewCategory] = useState('Inversor Parou / Falha de Geração');
   const [newPriority, setNewPriority] = useState('Normal');
   const [newDescription, setNewDescription] = useState('');
+  const [sending, setSending] = useState(false);
+  const [sendError, setSendError] = useState(false);
+  const [sent, setSent] = useState(false);
+  const [replyFailed, setReplyFailed] = useState<string | null>(null);
+  const [pendentes, setPendentes] = useState<any[]>([]);
+  const [resending, setResending] = useState<string | null>(null);
+  const [resendFailed, setResendFailed] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState(false);
+  const [reload, setReload] = useState(0);
 
   // Sincroniza chamados reais do cliente (sem tickets fictícios/dummy)
   useEffect(() => {
@@ -28,58 +41,27 @@ const PortalTickets: React.FC = () => {
       const clientId = client?.id;
       const clientName = client?.name?.trim().toLowerCase();
 
-      // 1. Carrega chamados salvos localmente vinculados a ESTE cliente
-      try {
-        const localTicketsRaw = localStorage.getItem('quark_support_tickets');
-        const msgsRaw = localStorage.getItem('quark_ticket_messages');
-        const msgsMap = msgsRaw ? JSON.parse(msgsRaw) : {};
-
-        if (localTicketsRaw) {
-          const localList = JSON.parse(localTicketsRaw);
-          const clientLocalTickets = localList.filter((t: any) => {
-            if (clientId && t.client_id === clientId) return true;
-            if (clientName && t.client_name && t.client_name.trim().toLowerCase() === clientName) return true;
-            return false;
-          });
-
-          clientLocalTickets.forEach((t: any) => {
-            const ticketMsgs = msgsMap[t.id] || msgsMap[t.realId] || [];
-            mergedTickets.push({
-              id: t.id.length > 8 ? t.id.substring(0, 8).toUpperCase() : t.id,
-              realId: t.id,
-              subject: t.subject,
-              category: t.category ? (t.category.charAt(0).toUpperCase() + t.category.slice(1)) : 'Suporte',
-              priority: t.priority ? (t.priority.charAt(0).toUpperCase() + t.priority.slice(1)) : 'Normal',
-              status: t.status === 'resolvido' || t.status === 'fechado' ? 'Resolvido' : 'Aberto',
-              date: t.created_at ? new Date(t.created_at).toLocaleDateString('pt-BR', { day: 'numeric', month: 'short', year: 'numeric' }) : 'Hoje',
-              messages: ticketMsgs.length > 0 
-                ? ticketMsgs.map((m: any) => ({
-                    sender: m.sender_type || 'client',
-                    text: m.message,
-                    time: m.created_at ? new Date(m.created_at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : 'Agora'
-                  }))
-                : [
-                    {
-                      sender: 'client',
-                      text: t.description || 'Chamado registrado pelo portal.',
-                      time: 'Aberto'
-                    }
-                  ]
-            });
-          });
-        }
-      } catch (e) {}
-
-      // 2. Busca do Supabase e da API filtrando exclusivamente por este cliente
+      setLoadError(false);
+      // Só o que o banco devolve, filtrado por este cliente
       try {
         if (clientId) {
           const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(clientId);
           if (isUuid) {
-            const { data: remoteTickets } = await supabase
+            const { data: remoteTickets, error } = await supabase
               .from('support_tickets')
               .select('*')
               .eq('client_id', clientId)
               .order('created_at', { ascending: false });
+            if (error) throw error;
+
+            // Guardados neste aparelho que o banco não tem (só dá para afirmar com o banco respondendo)
+            const msgs = (() => { try { return JSON.parse(localStorage.getItem('quark_ticket_messages') || '{}'); } catch { return {}; } })();
+            setPendentes(
+              lerLista(GUARDADOS)
+                .filter((t: any) => t.client_id === clientId && String(t.id).startsWith('TKT-'))
+                .filter((t: any) => !(remoteTickets || []).some((r: any) => r.subject === t.subject && r.description === t.description && mesmoPedido(r, t)))
+                .map((t: any) => ({ ...t, respostas: (msgs[t.id] || []).slice(1).map((m: any) => m.message) })),
+            );
 
             if (remoteTickets && remoteTickets.length > 0) {
               remoteTickets.forEach((t: any) => {
@@ -107,6 +89,7 @@ const PortalTickets: React.FC = () => {
         }
       } catch (err) {
         console.warn('[PortalTickets] Erro ao sincronizar tickets com Supabase:', err);
+        setLoadError(true);
       }
 
       setTickets(mergedTickets);
@@ -114,156 +97,121 @@ const PortalTickets: React.FC = () => {
     }
 
     loadTickets();
-  }, [client?.id, client?.name]);
+  }, [client?.id, client?.name, reload]);
 
-  const handleCreateTicket = async () => {
-    if (!newSubject.trim() || !newDescription.trim()) return;
+  const catMap: Record<string, string> = {
+    'Inversor Parou / Falha de Geração': 'manutencao',
+    'Manutenção Preventiva': 'manutencao',
+    'Limpeza de Painéis': 'limpeza',
+    'Dúvida sobre Fatura': 'financeiro',
+    'Vistoria & Homologação': 'homologacao',
+  };
 
-    const shortId = `TKT-${Math.floor(1000 + Math.random() * 9000)}`;
-    const nowIso = new Date().toISOString();
-    const timeFormatted = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
-
-    const optimisticTicket = {
-      id: shortId,
-      realId: shortId,
-      subject: newSubject,
-      category: newCategory,
-      priority: newPriority,
-      status: 'Aberto',
-      date: new Date().toLocaleDateString('pt-BR', { day: 'numeric', month: 'short', year: 'numeric' }),
-      messages: [
-        { sender: 'client', text: newDescription, time: timeFormatted }
-      ]
-    };
-
-    setTickets([optimisticTicket, ...tickets]);
-    setIsModalOpen(false);
-
-    const catMap: Record<string, string> = {
-      'Inversor Parou / Falha de Geração': 'manutencao',
-      'Manutenção Preventiva': 'manutencao',
-      'Limpeza de Painéis': 'limpeza',
-      'Dúvida sobre Fatura': 'financeiro',
-      'Vistoria & Homologação': 'homologacao',
-    };
-    const resolvedCategory = catMap[newCategory] || 'outros';
-    const resolvedPriority = newCategory.includes('Inversor') ? 'urgente' : newPriority.toLowerCase();
-
-    // Salva no armazenamento compartilhado com o painel interno TicketAdmin.tsx
+  /** Envia e só devolve o chamado quando o servidor confirma que gravou (201 com o id). */
+  const enviarChamado = async (dados: { subject: string; description: string; category: string; priority: string }) => {
+    const isUuid = (val?: string | null) => typeof val === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val);
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(), 15000);
     try {
-      const newTicketRecord = {
-        id: shortId,
-        client_id: client?.id || 'cli_portal',
-        client_name: client?.name || 'Cliente Portal',
-        subject: newSubject,
-        description: newDescription,
-        category: resolvedCategory,
-        priority: resolvedPriority,
-        status: 'aberto',
-        created_at: nowIso,
-        updated_at: nowIso
-      };
-
-      const existingRaw = localStorage.getItem('quark_support_tickets');
-      const existingList = existingRaw ? JSON.parse(existingRaw) : [];
-      localStorage.setItem('quark_support_tickets', JSON.stringify([newTicketRecord, ...existingList]));
-
-      const initialMsg = {
-        id: `msg-${Date.now()}`,
-        ticket_id: shortId,
-        sender_type: 'client',
-        message: newDescription,
-        attachments: [],
-        created_at: nowIso
-      };
-      const msgsRaw = localStorage.getItem('quark_ticket_messages');
-      const msgsMap = msgsRaw ? JSON.parse(msgsRaw) : {};
-      msgsMap[shortId] = [initialMsg];
-      localStorage.setItem('quark_ticket_messages', JSON.stringify(msgsMap));
-      localStorage.setItem(`quark_ticket_messages_${shortId}`, JSON.stringify([initialMsg]));
-    } catch (storageErr) {}
-
-    try {
-      const isUuid = (val?: string | null) => typeof val === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val);
-      await fetch('/api/tickets', {
+      const res = await fetch('/api/tickets', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal: abort.signal,
         body: JSON.stringify({
-          subject: newSubject,
-          description: newDescription,
-          category: resolvedCategory,
-          priority: resolvedPriority,
+          ...dados,
           client_id: isUuid(client?.id) ? client?.id : null,
           client_name: client?.name || 'Cliente Portal',
           client_email: client?.email || null,
           client_phone: client?.phone || null,
         }),
       });
+      const body = await res.json();
+      return res.status === 201 && body?.success && body.ticket?.id ? body.ticket : null;
     } catch (err) {
-      console.warn('[PortalTickets] Erro ao sincronizar ticket com backend:', err);
+      console.warn('[PortalTickets] Chamado não enviado:', err);
+      return null;
+    } finally {
+      clearTimeout(timer);
     }
+  };
 
+  const avisarSucesso = () => {
+    setSent(true);
+    setTimeout(() => setSent(false), 5000);
+    setReload((n) => n + 1);
+  };
+
+  const handleCreateTicket = async () => {
+    if (!newSubject.trim() || !newDescription.trim() || sending) return;
+    setSending(true);
+    setSendError(false);
+    const ticket = await enviarChamado({
+      subject: newSubject,
+      description: newDescription,
+      category: catMap[newCategory] || 'outros',
+      priority: newCategory.includes('Inversor') ? 'urgente' : newPriority.toLowerCase(),
+    });
+    setSending(false);
+    // Falhou: o formulário continua aberto, com o que foi digitado
+    if (!ticket) {
+      setSendError(true);
+      return;
+    }
+    setIsModalOpen(false);
     setNewSubject('');
     setNewCategory('Inversor Parou / Falha de Geração');
     setNewPriority('Normal');
     setNewDescription('');
+    avisarSucesso();
   };
 
+  const reenviar = async (t: any) => {
+    setResending(t.id);
+    setResendFailed(null);
+    const ticket = await enviarChamado({
+      subject: t.subject,
+      description: [t.description, ...t.respostas].join('\n'),
+      category: t.category,
+      priority: t.priority,
+    });
+    if (ticket) {
+      removerDaLista(GUARDADOS, [t.id]);
+      setPendentes((l) => l.filter((x) => x.id !== t.id));
+      avisarSucesso();
+    } else {
+      setResendFailed(t.id);
+    }
+    setResending(null);
+  };
+
+  const mensagemChamado = (assunto: string, descricao: string) =>
+    `Olá! Sou o cliente ${client?.name || ''} e preciso de suporte.\nAssunto: ${assunto}\n${descricao}`;
+
   const handleSendReply = async (ticketId: string) => {
-    if (!replyText.trim()) return;
+    if (!replyText.trim() || sending) return;
     const text = replyText.trim();
-    const time = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
-    const nowIso = new Date().toISOString();
-
-    const targetTicket = tickets.find((t: any) => t.id === ticketId);
-    const backendTicketId = (targetTicket as any)?.realId || ticketId;
-
-    setTickets((prev: any) =>
-      prev.map((t: any) => {
-        if (t.id === ticketId) {
-          return {
-            ...t,
-            messages: [...t.messages, { sender: 'client', text, time }],
-          };
-        }
-        return t;
-      })
-    );
-    setReplyText('');
-
-    // Salva no armazenamento compartilhado com o painel interno
+    const backendTicketId = tickets.find((t: any) => t.id === ticketId)?.realId || ticketId;
+    setSending(true);
+    setReplyFailed(null);
+    let ok = false;
     try {
-      const msgsRaw = localStorage.getItem('quark_ticket_messages');
-      const msgsMap = msgsRaw ? JSON.parse(msgsRaw) : {};
-      const currentList = msgsMap[backendTicketId] || msgsMap[ticketId] || [];
-      const newMsg = {
-        id: `msg-${Date.now()}`,
-        ticket_id: backendTicketId,
-        sender_type: 'client',
-        message: text,
-        attachments: [],
-        created_at: nowIso
-      };
-      msgsMap[backendTicketId] = [...currentList, newMsg];
-      msgsMap[ticketId] = msgsMap[backendTicketId];
-      localStorage.setItem('quark_ticket_messages', JSON.stringify(msgsMap));
-      localStorage.setItem(`quark_ticket_messages_${backendTicketId}`, JSON.stringify(msgsMap[backendTicketId]));
-      localStorage.setItem(`quark_ticket_messages_${ticketId}`, JSON.stringify(msgsMap[backendTicketId]));
-    } catch (e) {}
-
-    try {
-      await fetch(`/api/tickets/${backendTicketId}/messages`, {
+      const res = await fetch(`/api/tickets/${backendTicketId}/messages`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          message: text,
-          sender_type: 'client',
-          sender_id: client?.id || null,
-        }),
+        body: JSON.stringify({ message: text, sender_type: 'client', sender_id: client?.id || null }),
       });
+      ok = res.ok && (await res.json())?.success === true;
     } catch (err) {
-      console.warn('[PortalTickets] Mensagem enviada em modo offline:', err);
+      console.warn('[PortalTickets] Mensagem não enviada:', err);
     }
+    setSending(false);
+    if (!ok) {
+      setReplyFailed(ticketId);
+      return;
+    }
+    const time = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+    setTickets((prev) => prev.map((t) => (t.id === ticketId ? { ...t, messages: [...t.messages, { sender: 'client', text, time }] } : t)));
+    setReplyText('');
   };
 
   const filteredTickets = tickets.filter(t => {
@@ -331,6 +279,31 @@ const PortalTickets: React.FC = () => {
           </div>
         </div>
 
+        {sent && <p role="status" className="mb-4 rounded-xl border border-lime-500/40 bg-lime-500/10 px-4 py-3 text-xs font-semibold text-lime-200">Chamado enviado com sucesso.</p>}
+
+        {pendentes.length > 0 && (
+          <section className="mb-6 space-y-3" data-testid="nao-chegou" aria-label="Chamados que não chegaram">
+            {pendentes.map((t) => (
+              <NaoEnviado
+                key={t.id}
+                titulo={`${resendFailed === t.id ? 'Ainda não foi. ' : ''}Este chamado não chegou à Quark: ${t.subject}`}
+                detalhe={[t.description, ...t.respostas].join(' · ')}
+                whatsapp={mensagemChamado(t.subject, [t.description, ...t.respostas].join('\n'))}
+                onRetry={() => reenviar(t)}
+                enviando={resending === t.id}
+                retryLabel="Reenviar"
+              />
+            ))}
+          </section>
+        )}
+
+        {loadError && (
+          <p role="alert" className="mb-4 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-2 text-xs text-rose-200">
+            Não foi possível carregar seus chamados.{' '}
+            <button onClick={() => setReload((n) => n + 1)} className="min-h-11 font-bold underline">Tentar de novo</button>
+          </p>
+        )}
+
         {/* Filters */}
         <div className="flex gap-2 mb-6 overflow-x-auto pb-2 scrollbar-hide">
           {['Todos', 'Aberto', 'Resolvido'].map(f => (
@@ -358,7 +331,7 @@ const PortalTickets: React.FC = () => {
               <Clock size={28} className="text-zinc-500 animate-spin mx-auto mb-3" />
               <p className="text-sm text-zinc-400">Carregando seus chamados...</p>
             </div>
-          ) : filteredTickets.length === 0 ? (
+          ) : loadError ? null : filteredTickets.length === 0 ? (
             tickets.length === 0 ? (
               // Empty State - Nenhum chamado aberto
               <motion.div 
@@ -462,6 +435,11 @@ const PortalTickets: React.FC = () => {
                         </div>
                       ))}
                     </div>
+                    {replyFailed === ticket.id && (
+                      <div className="px-4 pt-3">
+                        <NaoEnviado titulo="Sua mensagem não foi enviada. Ela continua no campo abaixo." whatsapp={mensagemChamado(ticket.subject, replyText)} onRetry={() => handleSendReply(ticket.id)} enviando={sending} />
+                      </div>
+                    )}
                     {ticket.status !== 'Resolvido' && (
                       <div className="p-4 bg-zinc-900/80 border-t border-white/5 flex gap-2">
                         <input 
@@ -509,7 +487,7 @@ const PortalTickets: React.FC = () => {
               initial={{ scale: 0.95, opacity: 0, y: 20 }}
               animate={{ scale: 1, opacity: 1, y: 0 }}
               exit={{ scale: 0.95, opacity: 0, y: 20 }}
-              className="relative w-full max-w-lg bg-zinc-900 border border-zinc-800 rounded-2xl shadow-2xl overflow-hidden"
+              className="relative max-h-[90dvh] w-full max-w-lg overflow-y-auto bg-zinc-900 border border-zinc-800 rounded-2xl shadow-2xl"
             >
               <div className="p-6 border-b border-white/5 flex justify-between items-center bg-zinc-950/50">
                 <h3 className="text-lg font-bold text-white">Novo Chamado</h3>
@@ -569,12 +547,17 @@ const PortalTickets: React.FC = () => {
                   ></textarea>
                 </div>
               </div>
+              {sendError && (
+                <div className="px-6 pb-4">
+                  <NaoEnviado titulo="Não conseguimos abrir seu chamado. O que você digitou continua aqui." whatsapp={mensagemChamado(newSubject, newDescription)} onRetry={handleCreateTicket} enviando={sending} />
+                </div>
+              )}
               <div className="p-6 border-t border-white/5 bg-zinc-950/50 flex justify-end gap-3">
                 <button onClick={() => setIsModalOpen(false)} className="px-4 py-2 rounded-lg text-sm font-bold text-zinc-400 hover:text-white hover:bg-white/5 transition-colors">
                   Cancelar
                 </button>
-                <button onClick={handleCreateTicket} className="btn-primary px-6 py-2 rounded-lg text-sm shadow-lg shadow-lime-500/10">
-                  Abrir Chamado
+                <button onClick={handleCreateTicket} disabled={sending} className="btn-primary px-6 py-2 rounded-lg text-sm shadow-lg shadow-lime-500/10 disabled:opacity-60">
+                  {sending ? 'Enviando...' : 'Abrir Chamado'}
                 </button>
               </div>
             </motion.div>
