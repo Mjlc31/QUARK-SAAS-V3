@@ -20,11 +20,19 @@ const POSTS = [
   post("quebrou", "failed", { error_message: "A Meta recusou a publicação." }),
   post("guardado", "draft"),
   post("estranho", "outra_coisa"),
+  post("dataruim", "draft", { scheduled_at: "data-invalida" }),
 ];
 const CONTA = { id: "a1", username: "conta_exemplo", avatar_url: null, media_count: null };
 
 async function abrir(page: Page) {
-  const db = { fora: false, publicar: "erro" as "erro" | "semresposta", leituras: 0, noBanco: 0, patches: [] as any[] };
+  const db = {
+    fora: false,
+    publicar: "erro" as "erro" | "semresposta",
+    connect: "ok" as "ok" | "erro500",
+    leituras: 0,
+    noBanco: 0,
+    patches: [] as any[],
+  };
   await page.clock.setFixedTime(new Date("2027-03-01T12:00:00-03:00"));
   await page.addInitScript(() => {
     const user = { id: "11111111-1111-4111-8111-111111111111", email: "pessoa@exemplo.com", aud: "authenticated", app_metadata: {}, user_metadata: { name: "Pessoa Exemplo" }, created_at: "2026-01-01T00:00:00Z" };
@@ -41,6 +49,11 @@ async function abrir(page: Page) {
     const url = new URL(route.request().url()).pathname;
     const metodo = route.request().method();
     if (url.endsWith("/accounts")) return json(route, 200, { success: true, accounts: [CONTA] });
+    if (url.endsWith("/connect")) {
+      return db.connect === "erro500"
+        ? json(route, 500, { success: false, error: "Não foi possível conectar a conta." })
+        : json(route, 200, { success: true, data: { requiresToken: true } });
+    }
     if (url.endsWith("/analytics")) return json(route, 200, { success: true, analytics: { avgViews: null, engagementRate: null, bestReel: null, tokenHealth: { status: "unknown", daysRemaining: null, expiresAt: null } } });
     if (url.endsWith("/publish-now")) return db.publicar === "erro" ? json(route, 502, { success: false, error: "A Meta recusou a publicação." }) : route.abort();
     if (metodo === "PATCH") { db.patches.push(route.request().postDataJSON()); return json(route, 200, { success: true }); }
@@ -48,6 +61,7 @@ async function abrir(page: Page) {
     return json(route, 200, { success: true, posts: POSTS });
   });
   await page.goto("/social-studio");
+  await expect(page.getByRole("heading", { name: /Social Studio/ })).toBeVisible({ timeout: 15000 });
   return db;
 }
 
@@ -60,7 +74,14 @@ const shot = async (page: Page, nome: string) => {
   await page.getByText("Legenda quebrou").first().scrollIntoViewIfNeeded();
   await page.screenshot({ path: `${process.env.SHOTS}/${nome}-cartoes.png` });
 };
-const semRolagemLateral = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
+const semRolagemLateral = (page: Page) =>
+  page.evaluate(() => {
+    const main = document.querySelector("main");
+    return (
+      document.documentElement.scrollWidth <= window.innerWidth &&
+      (!main || (main.scrollWidth <= main.clientWidth && main.scrollLeft === 0))
+    );
+  });
 
 for (const [largura, altura] of [[390, 844], [1280, 800]]) {
   test.describe(`${largura}px`, () => {
@@ -101,8 +122,12 @@ for (const [largura, altura] of [[390, 844], [1280, 800]]) {
       await cartao(page, "semlink").getByRole("button", { name: "Ver Mockup" }).click();
       for (const fixo of ["1.8k", "142"]) await expect(page.getByText(fixo, { exact: true })).toHaveCount(0);
       await page.goto("/social-studio");
+      await expect(page.getByRole("heading", { name: /Social Studio/ })).toBeVisible({ timeout: 15000 });
       await page.getByRole("button", { name: "Contas Conectadas" }).click();
       await expect(page.getByText("Publicações: sem dados")).toBeVisible();
+      expect(await semRolagemLateral(page)).toBe(true);
+      await page.getByRole("button", { name: /Agendador em Massa/ }).click();
+      expect(await semRolagemLateral(page)).toBe(true);
     });
 
     test("erro ao publicar não vira sucesso e a lista recarrega", async ({ page }) => {
@@ -140,4 +165,58 @@ test("reagendar mostra o horário de Maceió, não o de Londres", async ({ page 
   await expect(page.locator('input[type="datetime-local"]')).toHaveValue("2027-03-10T18:00");
   await page.getByRole("button", { name: "Salvar Alterações" }).click();
   await expect.poll(() => db.patches.map((p) => p.scheduled_at)).toEqual(["2027-03-10T21:00:00.000Z"]);
+});
+
+test("editar post com data inválida não quebra a tela", async ({ page }) => {
+  const erros: string[] = [];
+  page.on("pageerror", (e) => erros.push(e.message));
+  await abrir(page);
+  await cartao(page, "dataruim").getByTitle("Editar Post").click();
+  await expect(page.getByRole("heading", { name: "Editar Post / Reagendar Horário" })).toBeVisible();
+  await expect(page.locator('input[type="datetime-local"]')).toHaveValue("");
+  expect(erros).toEqual([]);
+});
+
+test("conexão e upload mostram erro claro com servidor fora ou erro 500", async ({ page }) => {
+  const db = await abrir(page);
+  // Caso B: /connect com 500 mostra o erro e não abre modal de token
+  db.connect = "erro500";
+  await page.getByRole("button", { name: "Reconectar" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Não foi possível conectar a conta." })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Conectar Conta via Access Token" })).toHaveCount(0);
+
+  // Caso A1: /connect com servidor fora (HTML) mostra Estúdio indisponível
+  db.fora = true;
+  const r1 = page.waitForResponse((r) => r.url().includes("/api/social/connect"));
+  await page.getByRole("button", { name: "Reconectar" }).click();
+  await r1;
+  const avisos = page.getByRole("status").filter({ hasText: "Estúdio indisponível: sem resposta do servidor." });
+  await expect(avisos).toHaveCount(1);
+  await expect(page.getByText(/Unexpected token/)).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Conectar Conta via Access Token" })).toHaveCount(0);
+
+  // Caso A2: envio de token manual com servidor fora
+  await page.getByRole("button", { name: "Contas Conectadas" }).click();
+  await page.getByRole("button", { name: "Conectar via Token" }).click();
+  await page.locator('textarea[placeholder*="Cole seu token"]').fill("token_exemplo");
+  const antesA2 = await avisos.count();
+  const r2 = page.waitForResponse((r) => r.url().includes("/api/social/accounts/connect-token"));
+  await page.locator("form").getByRole("button", { name: "Conectar Conta" }).click();
+  await r2;
+  await expect.poll(() => avisos.count()).toBeGreaterThanOrEqual(antesA2 + 1);
+  await expect(page.getByText(/Unexpected token/)).toHaveCount(0);
+  await page.getByRole("button", { name: "Cancelar" }).click();
+
+  // Caso A3: upload de mídia com servidor fora
+  await page.getByRole("button", { name: /Agendador em Massa/ }).click();
+  const antesA3 = await avisos.count();
+  const r3 = page.waitForResponse((r) => r.url().includes("/api/social/upload-media"));
+  await page.locator('input[type="file"]').setInputFiles({
+    name: "teste.mp4",
+    mimeType: "video/mp4",
+    buffer: Buffer.from("fake-video"),
+  });
+  await r3;
+  await expect.poll(() => avisos.count()).toBeGreaterThanOrEqual(antesA3 + 1);
+  await expect(page.getByText(/Unexpected token/)).toHaveCount(0);
 });

@@ -347,14 +347,15 @@ export const SocialStudio: React.FC = () => {
   // Salvar edição rápida
   const handleSaveEdit = async () => {
     if (!editingPost) return;
-    if (!editScheduledAt) {
+    const data = editScheduledAt ? new Date(editScheduledAt) : null;
+    if (!data || Number.isNaN(data.getTime())) {
       toast.error('Escolha a data e o horário.');
       return;
     }
     try {
       await socialService.updatePost(editingPost.id, {
         caption: editCaption,
-        scheduled_at: new Date(editScheduledAt).toISOString()
+        scheduled_at: data.toISOString()
       });
       toast.success('Post atualizado com sucesso!');
       setEditingPost(null);
@@ -582,7 +583,7 @@ export const SocialStudio: React.FC = () => {
       <div className="max-w-xl mx-auto mt-10 p-6 rounded-2xl border border-amber-500/40 bg-amber-500/5 text-center space-y-3" role="alert">
         <AlertTriangle size={28} className="mx-auto text-amber-400" />
         <h1 className="text-lg font-bold text-white">Estúdio indisponível</h1>
-        <p className="text-sm text-zinc-400">O servidor não respondeu. Nada foi agendado nem publicado agora.</p>
+        <p className="text-sm text-zinc-400">O servidor não respondeu. Não foi possível confirmar — confira a lista antes de tentar de novo.</p>
         <button onClick={loadData} className="px-4 py-2 rounded-xl text-xs font-bold bg-lime-500 hover:bg-lime-400 text-black">
           Tentar de novo
         </button>
@@ -924,7 +925,7 @@ export const SocialStudio: React.FC = () => {
 
       {/* ─── 4. ABAS E ALTERNADORES DE VISUALIZAÇÃO ─────────────────────────────── */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/10 pb-3">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={() => setActiveTab('queue')}
             className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold transition-all ${
@@ -1519,7 +1520,7 @@ export const SocialStudio: React.FC = () => {
       {activeTab === 'accounts' && (
         <div className="max-w-3xl mx-auto space-y-6">
           <div className="glass-panel p-6 rounded-2xl border border-white/10 bg-zinc-900/40 space-y-6">
-            <div className="flex items-center justify-between border-b border-white/10 pb-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/10 pb-4">
               <div>
                 <h3 className="text-base font-bold text-white">Contas de Redes Sociais Conectadas</h3>
                 <p className="text-xs text-zinc-400 mt-0.5">

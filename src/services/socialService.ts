@@ -116,12 +116,7 @@ export const socialService = {
    * Conecta Instagram via fluxo estilo Cut.Pro (OAuth Dialog ou Instant Connect)
    */
   async connectInstagram(type = 'instagram', from = window.location.href) {
-    const res = await fetch(`${API_BASE}/connect`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ type, from })
-    });
-    const data = await res.json();
+    const data = await pedir('/connect', 'Erro ao conectar conta.', enviar('POST', { type, from }));
     if (data.data?.AuthUrl) {
       window.location.href = data.data.AuthUrl;
     }
@@ -132,12 +127,7 @@ export const socialService = {
    * Conecta conta via Access Token manual ou token direto da Meta
    */
   async connectManualToken(token?: string, account_name?: string): Promise<{ success: boolean; account?: SocialAccount; error?: string }> {
-    const res = await fetch(`${API_BASE}/accounts/connect-token`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ token, account_name })
-    });
-    return res.json();
+    return pedir('/accounts/connect-token', 'Erro ao validar token.', enviar('POST', { token, account_name }));
   },
 
   /**
@@ -231,28 +221,13 @@ export const socialService = {
    * Faz upload de mídia para Supabase Storage / CDN com URL pública HTTPS permanente
    */
   async uploadMedia(fileData: string, filename: string, mimeType = 'video/mp4'): Promise<{ success: boolean; url: string; filename: string }> {
-    const res = await fetch(`${API_BASE}/upload-media`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ file_data: fileData, filename, mime_type: mimeType })
-    });
-    if (res.status === 401) throw new Error('Sua sessão expirou. Entre novamente para enviar.');
-    const data = await res.json();
-    if (!data.success) throw new Error(data.error || 'Falha no upload de mídia');
-    return data;
+    return pedir('/upload-media', 'Falha no upload de mídia', enviar('POST', { file_data: fileData, filename, mime_type: mimeType }));
   },
 
   /**
    * Renova token de longa duração da Meta por mais 60 dias
    */
   async refreshToken(token?: string): Promise<{ success: boolean; access_token: string; expires_at: string; message: string }> {
-    const res = await fetch(`${API_BASE}/token/refresh`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ token })
-    });
-    const data = await res.json();
-    if (!data.success) throw new Error(data.error || 'Falha ao renovar token');
-    return data;
+    return pedir('/token/refresh', 'Falha ao renovar token', enviar('POST', { token }));
   }
 };

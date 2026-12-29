@@ -2,7 +2,7 @@
 process.env.TZ = 'America/Maceio';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { formatDateOnlyBR, isDateExpired, isDueToday } from './format.ts';
+import { formatDateOnlyBR, isDateExpired, isDueToday, toLocalInput } from './format.ts';
 
 // 31/12 às 23h30 em Maceió já é 01/01 em UTC
 const noite = new Date('2027-01-01T02:30:00Z');
@@ -27,4 +27,11 @@ test('data só de dia é exibida como está; vazia não vira "Invalid Date"', ()
   assert.equal(formatDateOnlyBR(''), null);
   assert.equal(formatDateOnlyBR(null), null);
   assert.equal(isDueToday(null), false);
+});
+
+test('toLocalInput devolve horário local e string vazia para data inválida', () => {
+  assert.equal(toLocalInput('2027-03-10T21:00:00.000Z'), '2027-03-10T18:00');
+  assert.equal(toLocalInput('data-invalida'), '');
+  assert.equal(toLocalInput(''), '');
+  assert.equal(toLocalInput(null), '');
 });
