@@ -1255,14 +1255,31 @@ async function publicarPost(id, { db = supabase, automatico = false } = {}) {
   }
 }
 
+/** Marca falha só se ninguém estiver publicando e o post ainda estiver como o agendador viu. */
+async function marcarFalha(id, statusAtual, motivo) {
+  const soltar = travar(id);
+  if (!soltar) return;
+  const mudancas = { status: 'failed', error_message: motivo };
+  try {
+    if (lerPost(id)?.status !== statusAtual) return;
+    gravarPost(id, mudancas);
+  } finally {
+    soltar();
+  }
+  await atualizarNoBanco(supabase, id, mudancas, statusAtual);
+}
+
 /** Uma volta do agendador. */
-export async function processarAgendados(io, now = new Date()) {
-  for (const post of readJson(POSTS_FILE, [])) {
+export async function processarAgendados(io, { comServiceRole = hasServiceRoleKey } = {}) {
+  for (const { id } of readJson(POSTS_FILE, [])) {
+    // Cada publicação demora: relê o post, que pode ter mudado desde o começo da volta.
+    const post = lerPost(id);
+    if (!post) continue;
+    const now = new Date();
+
     // Publicação interrompida (servidor caiu no meio): não repete sozinho.
     if (post.status === 'publishing' && now - new Date(post.publishing_since || 0) > TRAVA_VELHA_MS) {
-      const mudancas = { status: 'failed', error_message: 'A publicação foi interrompida. Confira no Instagram antes de tentar de novo.' };
-      gravarPost(post.id, mudancas);
-      await atualizarNoBanco(supabase, post.id, mudancas, 'publishing');
+      await marcarFalha(id, 'publishing', 'A publicação foi interrompida. Confira no Instagram antes de tentar de novo.');
       continue;
     }
 
@@ -1271,14 +1288,18 @@ export async function processarAgendados(io, now = new Date()) {
     if (!(atraso >= 0)) continue; // futuro ou data inválida
 
     if (atraso > MAX_ATRASO_MS) {
-      const mudancas = { status: 'failed', error_message: VENCIDO };
-      gravarPost(post.id, mudancas);
-      await atualizarNoBanco(supabase, post.id, mudancas, 'scheduled');
+      await marcarFalha(id, 'scheduled', VENCIDO);
       continue;
     }
 
-    console.log(`[SocialCron] Publicando post agendado ${post.id}`);
-    const { error, post: publicado } = await publicarPost(post.id, { automatico: true });
+    // Sem essa credencial não há como reservar o post no banco.
+    if (!comServiceRole) {
+      await marcarFalha(id, 'scheduled', 'O servidor está sem a credencial para publicar sozinho. Use Publicar agora.');
+      continue;
+    }
+
+    console.log(`[SocialCron] Publicando post agendado ${id}`);
+    const { error, post: publicado } = await publicarPost(id, { automatico: true });
     if (!error) io?.emit('social_post_published', { post: publicado });
   }
 }

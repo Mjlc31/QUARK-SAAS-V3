@@ -26,7 +26,7 @@ const pasta = fs.mkdtempSync(path.join(os.tmpdir(), 'social-'));
 process.env.SOCIAL_DATA_DIR = pasta;
 process.env.SUPABASE_URL = `http://127.0.0.1:${banco.address().port}`;
 process.env.SUPABASE_ANON_KEY = 'anon-de-teste';
-delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+process.env.SUPABASE_SERVICE_ROLE_KEY = 'service-de-teste';
 process.env.META_ACCESS_TOKEN = '';
 const { default: router, processarAgendados } = await import('./social.js');
 
@@ -154,6 +154,38 @@ test('outro processo já cuidando do post: não publica', async (t) => {
   linhas[0].status = 'published'; // outra máquina publicou
   assert.equal((await chamar('POST', '/posts/a/publish-now')).status, 409);
   assert.equal(chamadas.total, 0);
+});
+
+test('o que a equipe faz durante uma volta do agendador não é desfeito', async (t) => {
+  let soltar, chegou;
+  const naMeta = new Promise((r) => { chegou = r; });
+  const chamadas = meta(t, {
+    // Só a primeira publicação (a do agendador) fica presa na Meta.
+    publicar: () => chamadas.publicacoes > 1 ? { data: { id: 'midia' } }
+      : new Promise((r) => { soltar = () => r({ data: { id: 'midia' } }); chegou(); }),
+  });
+  const vencido = { scheduled_at: horas(-72) };
+  preparar([post('a'), post('b', vencido), post('c', vencido)]);
+  linhas = []; // só no arquivo: sem a proteção do banco
+  const volta = processarAgendados();
+  await naMeta;
+  assert.equal((await chamar('POST', '/posts/b/publish-now')).status, 200);
+  await chamar('PATCH', '/posts/c', { scheduled_at: horas(24) });
+  soltar();
+  await volta;
+  assert.deepEqual(posts().map((p) => p.status), ['published', 'published', 'scheduled']);
+  assert.equal((await chamar('POST', '/posts/b/publish-now')).status, 409);
+  assert.equal(chamadas.publicacoes, 2);
+});
+
+test('sem a credencial de servidor, nada sai sozinho', async (t) => {
+  const chamadas = meta(t);
+  preparar([post('a')]);
+  await processarAgendados(null, { comServiceRole: false });
+  assert.equal(posts()[0].status, 'failed');
+  assert.match(posts()[0].error_message, /Use Publicar agora/);
+  assert.equal(chamadas.total, 0);
+  assert.equal((await chamar('POST', '/posts/a/publish-now')).status, 200);
 });
 
 test('publicação interrompida vira erro, sem repetir', async (t) => {
