@@ -86,5 +86,3 @@ test('erros têm mensagem fixa', async (t) => {
     assert.equal(r.corpo.success, false);
   }
 });
-  assert.equal((await chamar('GET', '/accounts')).status, 200);
-});
