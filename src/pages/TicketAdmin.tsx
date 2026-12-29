@@ -3,10 +3,11 @@ import {
   Headphones, Clock, CheckCircle, Search, Filter, 
   X, Send, User, AlertCircle, AlertTriangle, Loader2
 } from 'lucide-react';
-import { useQueryClient } from '@tanstack/react-query';
+import toast from 'react-hot-toast';
 import { useTickets, useTicketMessages, useUpdateTicketStatus, useAddTicketMessage } from '../hooks/useTickets';
 import { SupportTicket, TicketMessage, TicketStatus, TicketPriority, TicketCategory } from '../types';
 import { SkeletonPage } from '../components/SkeletonLoader';
+import { LoadError } from '../components/LoadError';
 import { maceioDay, todayIso } from '../lib/dates';
 
 const PRIORITY_STYLES: Record<TicketPriority, string> = {
@@ -30,7 +31,7 @@ const getSlaStatus = (createdAt: string, priority: TicketPriority, status: Ticke
   const now = Date.now();
   const hoursPassed = (now - created) / (1000 * 60 * 60);
   let maxHours = 48;
-  if (priority === 'alta') maxHours = 4;
+  if (priority === 'alta' || priority === 'urgente') maxHours = 4;
   if (priority === 'normal') maxHours = 24;
   if (hoursPassed > maxHours) return 'vencido';
   if (hoursPassed > maxHours * 0.75) return 'atencao';
@@ -38,7 +39,7 @@ const getSlaStatus = (createdAt: string, priority: TicketPriority, status: Ticke
 };
 
 const TicketAdmin: React.FC = () => {
-  const { data: tickets = [], isLoading = false } = useTickets() || {};
+  const { data: tickets = [], isLoading, isError, refetch } = useTickets();
   const updateStatus = useUpdateTicketStatus();
   const addMessage = useAddTicketMessage();
 
@@ -51,7 +52,7 @@ const TicketAdmin: React.FC = () => {
   const [replyText, setReplyText] = useState('');
 
   // Messages for the selected ticket
-  const { data: messages = [], isLoading: loadingMessages } = useTicketMessages(selectedTicket?.id || '') || {};
+  const { data: messages = [], isLoading: loadingMessages, isError: messagesError } = useTicketMessages(selectedTicket?.id || '');
 
   // Stats
   const stats = useMemo(() => {
@@ -74,72 +75,29 @@ const TicketAdmin: React.FC = () => {
     });
   }, [tickets, searchTerm, statusFilter, priorityFilter, categoryFilter]);
 
-  const queryClient = useQueryClient();
-  const [isSendingReply, setIsSendingReply] = useState(false);
-
   const handleSendReply = async () => {
-    if (!replyText.trim() || !selectedTicket || isSendingReply) return;
-    const textToSend = replyText.trim();
-    setIsSendingReply(true);
-
-    let sentViaApi = false;
+    const message = replyText.trim();
+    if (!message || !selectedTicket || addMessage.isPending) return;
     try {
-      const response = await fetch(`/api/tickets/${selectedTicket.id}/messages`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          message: textToSend,
-          sender_type: 'operator',
-        }),
-      });
-
-      if (response.ok) {
-        const json = await response.json();
-        if (json && json.success) {
-          sentViaApi = true;
-        }
-      }
-    } catch (httpErr) {
-      console.warn('[TicketAdmin] Falha ao enviar via API /api/tickets/:id/messages, aplicando fallback:', httpErr);
-    }
-
-    if (!sentViaApi && addMessage) {
-      try {
-        await addMessage.mutateAsync({
-          ticket_id: selectedTicket.id,
-          message: textToSend,
-          sender_type: 'operator'
-        });
-      } catch (mutateErr) {
-        console.error('[TicketAdmin] Erro no fallback de mensagem:', mutateErr);
-      }
-    }
-
-    queryClient.invalidateQueries({ queryKey: ['ticket_messages', selectedTicket.id] });
-    queryClient.invalidateQueries({ queryKey: ['support_tickets'] });
-
-    setReplyText('');
-    setIsSendingReply(false);
-  };
-
-  const handleStatusChange = async (newStatus: TicketStatus) => {
-    if (!selectedTicket) return;
-    try {
-      const res = await fetch(`/api/tickets/${selectedTicket.id}/status`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status: newStatus }),
-      });
-      if (!res.ok) throw new Error('HTTP error');
+      await addMessage.mutateAsync({ ticket_id: selectedTicket.id, message, sender_type: 'operator' });
+      setReplyText('');
     } catch {
-      if (updateStatus) {
-        await updateStatus.mutateAsync({ id: selectedTicket.id, status: newStatus });
-      }
+      toast.error('A resposta não foi enviada. O texto continua aqui: tente de novo.');
     }
-    queryClient.invalidateQueries({ queryKey: ['support_tickets'] });
-    setSelectedTicket({ ...selectedTicket, status: newStatus });
   };
+
+  const handleStatusChange = async (status: TicketStatus) => {
+    if (!selectedTicket || updateStatus.isPending || selectedTicket.status === status) return;
+    try {
+      await updateStatus.mutateAsync({ id: selectedTicket.id, status });
+      setSelectedTicket((current) => (current ? { ...current, status } : current));
+    } catch {
+      toast.error('O status não foi alterado. Tente de novo.');
+    }
+  };
+
   if (isLoading) return <div className="p-8"><SkeletonPage /></div>;
+  if (isError) return <LoadError what="os chamados" onRetry={refetch} />;
 
   return (
     <div className="space-y-6 pb-20 animate-enter">
@@ -332,7 +290,8 @@ const TicketAdmin: React.FC = () => {
                 </div>
                 <button 
                   onClick={() => setSelectedTicket(null)} 
-                  className="p-2 bg-white/5 hover:bg-white/10 rounded-full text-slate-400 transition-colors"
+                  className="grid h-11 w-11 place-items-center bg-white/5 hover:bg-white/10 rounded-full text-slate-400 transition-colors"
+                  aria-label="Fechar chamado"
                 >
                   <X size={18} />
                 </button>
@@ -346,13 +305,13 @@ const TicketAdmin: React.FC = () => {
             </div>
 
             {/* Action Bar */}
-            <div className="px-6 py-3 border-b border-white/10 bg-zinc-900 flex items-center gap-3">
-               <span className="text-xs text-slate-500 font-bold uppercase mr-2">Mudar Status:</span>
+            <div className="px-6 py-3 border-b border-white/10 bg-zinc-900 flex flex-wrap items-center gap-2">
+               <span className="w-full text-xs text-slate-500 font-bold uppercase sm:w-auto sm:mr-2">Mudar Status:</span>
                {(['aberto', 'em_andamento', 'resolvido', 'fechado'] as TicketStatus[]).map(status => (
                  <button 
                    key={status}
                    onClick={() => handleStatusChange(status)}
-                   className={`px-3 py-1.5 rounded text-xs font-bold uppercase transition-colors ${
+                   className={`px-3 min-h-11 sm:min-h-0 sm:py-1.5 rounded text-xs font-bold uppercase transition-colors ${
                      selectedTicket.status === status 
                        ? STATUS_STYLES[status] 
                        : 'bg-white/5 text-slate-400 hover:bg-white/10'
@@ -381,7 +340,9 @@ const TicketAdmin: React.FC = () => {
                 </div>
               )}
 
-              {loadingMessages ? (
+              {messagesError ? (
+                <p role="alert" className="text-center text-sm text-red-300">Não foi possível carregar as respostas deste chamado.</p>
+              ) : loadingMessages ? (
                  <div className="flex justify-center p-4"><span className="w-5 h-5 rounded-full border-2 border-lime-500 border-t-transparent animate-spin"></span></div>
               ) : (
                 messages.map((msg: TicketMessage) => {
@@ -426,11 +387,12 @@ const TicketAdmin: React.FC = () => {
               />
               <button 
                 onClick={handleSendReply}
-                disabled={!replyText.trim() || isSendingReply}
+                disabled={!replyText.trim() || addMessage.isPending}
                 className="bg-lime-500 hover:bg-lime-400 text-black p-4 rounded-xl font-bold transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center flex-shrink-0"
-                title="Enviar Resposta (Dispara WhatsApp)"
+                aria-label="Enviar resposta"
+                title="O cliente vê a resposta no portal"
               >
-                {isSendingReply ? <Loader2 size={18} className="animate-spin" /> : <Send size={18} />}
+                {addMessage.isPending ? <Loader2 size={18} className="animate-spin" /> : <Send size={18} />}
               </button>
             </div>
           </div>

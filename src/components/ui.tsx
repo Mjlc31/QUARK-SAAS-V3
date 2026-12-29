@@ -27,10 +27,10 @@ const variants: Record<Variant, string> = {
   danger: "bg-rose-600 text-white hover:bg-rose-700",
 };
 const sizes: Record<Size, string> = {
-  sm: "h-8 px-3 text-[13px] gap-1.5 rounded-lg",
-  md: "h-10 px-4 text-sm gap-2 rounded-xl",
+  sm: "h-8 max-sm:min-h-11 px-3 text-[13px] gap-1.5 rounded-lg",
+  md: "h-10 max-sm:min-h-11 px-4 text-sm gap-2 rounded-xl",
   lg: "h-12 px-6 text-[15px] gap-2 rounded-xl",
-  icon: "h-9 w-9 rounded-xl",
+  icon: "h-9 w-9 max-sm:min-h-11 max-sm:min-w-11 rounded-xl",
 };
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
@@ -208,7 +208,7 @@ export function Segmented<T extends string>({
           aria-selected={value === o.value}
           onClick={() => onChange(o.value)}
           className={cx(
-            "flex items-center justify-center gap-1.5 rounded-lg font-semibold whitespace-nowrap transition-all",
+            "flex items-center justify-center gap-1.5 rounded-lg font-semibold whitespace-nowrap transition-all max-sm:min-h-11",
             size === "sm" ? "h-7 px-2.5 text-xs" : "h-8 px-3.5 text-[13px]",
             value === o.value ? "bg-zinc-800 text-white shadow-[0_2px_10px_-2px_rgba(0,0,0,0.5)] ring-1 ring-white/10" : "text-zinc-400 hover:text-zinc-200",
           )}

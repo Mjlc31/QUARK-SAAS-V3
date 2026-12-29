@@ -22,6 +22,7 @@ import { useLeads } from '../hooks/useLeads';
 import { useApp } from '../contexts/AppContext';
 
 const SNOOZE_KEY = 'quark_attention_snooze';
+const PHONE_ITEMS = 3;
 
 const ALERT_CONFIG: Record<
   AlertKind,
@@ -84,6 +85,7 @@ export const AttentionAlerts: React.FC<{ maxItems?: number; className?: string }
     },
   });
 
+  const [showAll, setShowAll] = useState(false);
   const [snoozed, setSnoozed] = useState<Record<string, number>>(() => {
     try {
       const local = localStorage.getItem(SNOOZE_KEY);
@@ -134,7 +136,7 @@ export const AttentionAlerts: React.FC<{ maxItems?: number; className?: string }
 
   if (!alerts.length) return null;
 
-  const topAlerts = alerts.slice(0, maxItems);
+  const topAlerts = showAll ? alerts : alerts.slice(0, maxItems);
 
   return (
     <div
@@ -172,20 +174,21 @@ export const AttentionAlerts: React.FC<{ maxItems?: number; className?: string }
 
       {/* Grid de Cards de Alertas */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
-        {topAlerts.map((a) => {
+        {topAlerts.map((a, i) => {
           const config = ALERT_CONFIG[a.kind];
           const Icon = config.icon;
 
           return (
             <div
               key={a.id}
-              className="relative p-4 rounded-xl bg-zinc-950/70 border border-white/5 hover:border-zinc-700/80 transition-all flex flex-col justify-between gap-3 group shadow-md"
+              className={`relative p-4 rounded-xl bg-zinc-950/70 border border-white/5 hover:border-zinc-700/80 transition-all flex flex-col justify-between gap-3 group shadow-md ${!showAll && i >= PHONE_ITEMS ? 'max-md:hidden' : ''}`}
             >
               {/* Botão de Adiar/Fechar */}
               <button
                 onClick={(e) => handleDismiss(a.id, e)}
                 title="Adiar por 24h"
-                className="absolute top-3 right-3 p-1 rounded-md text-zinc-500 hover:text-zinc-300 hover:bg-zinc-800 transition opacity-0 group-hover:opacity-100"
+                aria-label={`Adiar por 24h: ${a.title}`}
+                className="absolute top-3 right-3 grid h-6 w-6 place-items-center rounded-md text-zinc-500 hover:text-zinc-300 hover:bg-zinc-800 transition opacity-0 group-hover:opacity-100 focus-visible:opacity-100 max-md:top-0 max-md:right-0 max-md:h-11 max-md:w-11 max-md:opacity-100"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -213,7 +216,7 @@ export const AttentionAlerts: React.FC<{ maxItems?: number; className?: string }
                 {a.suggest ? (
                   <button
                     onClick={(e) => handleSendWhatsApp(a, e)}
-                    className="w-full inline-flex items-center justify-center gap-2 px-3 py-1.5 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 text-xs font-semibold border border-emerald-500/20 transition"
+                    className="w-full min-h-11 md:min-h-0 inline-flex items-center justify-center gap-2 px-3 py-1.5 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 text-xs font-semibold border border-emerald-500/20 transition"
                   >
                     <MessageCircle className="w-3.5 h-3.5" />
                     Enviar WhatsApp Pronto
@@ -221,7 +224,7 @@ export const AttentionAlerts: React.FC<{ maxItems?: number; className?: string }
                 ) : a.cta ? (
                   <Link
                     to={a.cta.href}
-                    className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-lime-500/10 hover:bg-lime-500/20 text-lime-400 text-xs font-semibold border border-lime-500/20 transition"
+                    className="w-full min-h-11 md:min-h-0 inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-lime-500/10 hover:bg-lime-500/20 text-lime-400 text-xs font-semibold border border-lime-500/20 transition"
                   >
                     {a.cta.label}
                     <ChevronRight className="w-3.5 h-3.5" />
@@ -229,7 +232,7 @@ export const AttentionAlerts: React.FC<{ maxItems?: number; className?: string }
                 ) : (
                   <Link
                     to={a.href}
-                    className="w-full inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-semibold transition"
+                    className="w-full min-h-11 md:min-h-0 inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-semibold transition"
                   >
                     Ver Detalhes
                     <ChevronRight className="w-3.5 h-3.5" />
@@ -240,6 +243,15 @@ export const AttentionAlerts: React.FC<{ maxItems?: number; className?: string }
           );
         })}
       </div>
+
+      {alerts.length > PHONE_ITEMS && (
+        <button
+          onClick={() => setShowAll(!showAll)}
+          className={`mt-3 min-h-11 w-full rounded-xl text-sm font-semibold text-lime-400 hover:bg-white/5 ${alerts.length <= maxItems ? 'md:hidden' : ''}`}
+        >
+          {showAll ? 'Mostrar menos' : `Ver todos (${alerts.length})`}
+        </button>
+      )}
     </div>
   );
 };

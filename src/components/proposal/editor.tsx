@@ -75,7 +75,7 @@ const SIMULTANEITY = [
 export function ProposalEditor({ proposal, initialLeadId }: { proposal?: Proposal; initialLeadId?: string | null }) {
   const navigate = useNavigate();
   const { settings, settingsLoaded, user } = useApp();
-  const { data: leads } = useCrmLeads();
+  const { data: leads, error: leadsError } = useCrmLeads();
   const { reward } = useReward();
 
   const [inputs, setInputs] = useState<ProposalInputs | null>(() => {
@@ -670,6 +670,7 @@ export function ProposalEditor({ proposal, initialLeadId }: { proposal?: Proposa
               <Field label="Cliente *" className="sm:col-span-2">
                 <LeadPicker
                   leads={leads ?? []}
+                  failed={!!leadsError}
                   value={leadId}
                   onChange={(id: string) => {
                     // Em orçamento novo, os dados de consumo do novo cliente substituem os anteriores.
@@ -850,7 +851,7 @@ export function ProposalEditor({ proposal, initialLeadId }: { proposal?: Proposa
                         type="button"
                         onClick={() => set("modulePowerW", w)}
                         className={cx(
-                          "h-7 rounded-lg px-2.5 text-xs font-semibold ring-1 transition",
+                          "h-7 rounded-lg px-2.5 text-xs font-semibold ring-1 transition max-sm:h-11",
                           inputs.modulePowerW === w ? "bg-lime-400 text-zinc-950 ring-lime-400" : "bg-zinc-900 text-zinc-300 ring-white/10 hover:ring-white/20",
                         )}
                       >
@@ -977,7 +978,7 @@ export function ProposalEditor({ proposal, initialLeadId }: { proposal?: Proposa
                           key={s}
                           type="button"
                           onClick={() => set("extraCosts", [...inputs.extraCosts, { id: crypto.randomUUID(), label: s, value: 0 }])}
-                          className="h-8 rounded-lg px-2.5 text-xs font-medium text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
+                          className="h-8 rounded-lg px-2.5 max-sm:h-11 text-xs font-medium text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
                         >
                           + {s}
                         </button>
@@ -1031,7 +1032,7 @@ export function ProposalEditor({ proposal, initialLeadId }: { proposal?: Proposa
                         type="button"
                         key={t}
                         onClick={() => set("financingTerms", on ? inputs.financingTerms.filter((x) => x !== t) : [...inputs.financingTerms, t].sort((a, b) => a - b))}
-                        className={cx("h-8 rounded-lg px-3 text-[13px] font-semibold ring-1 transition", on ? "bg-lime-400 text-zinc-950 ring-lime-400" : "bg-zinc-900 text-zinc-400 ring-white/10 hover:ring-white/20")}
+                        className={cx("h-8 rounded-lg px-3 text-[13px] font-semibold ring-1 transition max-sm:h-11", on ? "bg-lime-400 text-zinc-950 ring-lime-400" : "bg-zinc-900 text-zinc-400 ring-white/10 hover:ring-white/20")}
                       >
                         {t}x
                       </button>
@@ -1223,12 +1224,15 @@ export function Collapsible({ icon, title, subtitle, children }: { icon: ReactNo
 
 export function LeadPicker({
   leads,
+  failed,
   value,
   onChange,
   onTypedNameChange,
   onNew,
 }: {
   leads: any[];
+  /** A busca no banco falhou: lista vazia não quer dizer "sem clientes". */
+  failed?: boolean;
   value: string | null;
   onChange: (id: string) => void;
   onTypedNameChange?: (name: string) => void;
@@ -1401,7 +1405,7 @@ export function LeadPicker({
               setQ("");
               onTypedNameChange?.("");
             }}
-            className="text-zinc-400 hover:text-white p-1"
+            className="grid place-items-center text-zinc-400 hover:text-white p-1 max-sm:-my-2 max-sm:h-11 max-sm:w-9"
           >
             <X className="h-3.5 w-3.5" />
           </button>
@@ -1409,7 +1413,7 @@ export function LeadPicker({
         <button
           type="button"
           onClick={() => setOpen((o) => !o)}
-          className="text-zinc-400 hover:text-white p-1"
+          className="grid place-items-center text-zinc-400 hover:text-white p-1 max-sm:-my-2 max-sm:h-11 max-sm:w-9"
           aria-label="Abrir lista de clientes"
         >
           <ChevronDown className={cx("h-4 w-4 transition-transform duration-200", open && "rotate-180")} />
@@ -1481,12 +1485,12 @@ export function LeadPicker({
             })}
 
             {!filtered.length && !q.trim() && (
-              <p className="px-3 py-6 text-center text-sm text-zinc-400">Nenhum cliente cadastrado no sistema</p>
+              <p className="px-3 py-6 text-center text-sm text-zinc-400">{failed ? "Não foi possível carregar os clientes. Digite o nome para continuar." : "Nenhum cliente cadastrado no sistema"}</p>
             )}
 
             {!filtered.length && q.trim() && (
               <div className="px-3 py-5 text-center text-sm text-zinc-400">
-                <p>Nenhum cliente cadastrado com esse nome.</p>
+                <p>{failed && !leads.length ? "Não foi possível carregar os clientes." : "Nenhum cliente cadastrado com esse nome."}</p>
                 <p className="text-xs text-zinc-500 mt-1">Clique na opção acima para usar "{q.trim()}" diretamente.</p>
               </div>
             )}

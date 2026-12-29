@@ -40,6 +40,7 @@ const BottomNav: React.FC = () => {
     { id: '/', icon: LayoutDashboard, label: 'Home' },
     { id: '/crm', icon: Users, label: 'CRM' },
     { id: '/propostas', icon: FileText, label: 'Propostas' },
+    { id: '/contratos', icon: ScrollText, label: 'Contratos' },
     { id: '/engineering', icon: HardHat, label: 'Obras' },
     { id: '/financeiro', icon: DollarSign, label: 'Finanças' },
   ];
@@ -54,12 +55,12 @@ const BottomNav: React.FC = () => {
               whileTap={{ scale: 0.95 }}
               key={item.id}
               onClick={() => navigate(item.id)}
-              className={`flex flex-col items-center justify-center gap-1 px-3 py-2 rounded-xl transition-all min-w-[56px] ${
-                isActive ? 'text-lime-400' : 'text-zinc-500'
+              className={`flex flex-col items-center justify-center gap-1 h-full min-w-0 flex-1 rounded-xl transition-all ${
+                isActive ? 'text-lime-400' : 'text-zinc-400'
               }`}
             >
               <item.icon size={20} strokeWidth={isActive ? 2.5 : 1.8} />
-              <span className={`text-[10px] font-semibold ${isActive ? 'text-lime-400' : 'text-zinc-600'}`}>{item.label}</span>
+              <span className={`text-[10px] font-semibold ${isActive ? 'text-lime-400' : 'text-zinc-400'}`}>{item.label}</span>
             </motion.button>
           );
         })}

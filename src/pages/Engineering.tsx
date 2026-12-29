@@ -10,6 +10,10 @@ import {
 } from '../hooks/useProjectTracking';
 import toast from 'react-hot-toast';
 import { whatsappUrl, formatPhone } from '../lib/format';
+import { LoadError } from '../components/LoadError';
+
+const STALE_DAYS = 30;
+const daysIn = (startedAt: string) => Math.floor((Date.now() - new Date(startedAt).getTime()) / 86_400_000);
 
 export default function EngineeringNew() {
   const { data: activeTrackings, isLoading, isError, refetch } = useActiveProjectsTracking();
@@ -24,19 +28,7 @@ export default function EngineeringNew() {
     );
   }
 
-  if (isError) {
-    return (
-      <div className="flex h-full flex-col items-center justify-center gap-4 p-8 text-center">
-        <p className="text-sm text-red-400">Não foi possível carregar o acompanhamento de obras.</p>
-        <button
-          onClick={() => refetch()}
-          className="px-4 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-xs font-semibold text-white transition"
-        >
-          Tentar novamente
-        </button>
-      </div>
-    );
-  }
+  if (isError) return <LoadError what="o acompanhamento de obras" onRetry={refetch} />;
 
   const handleAdvance = async (tracking: any): Promise<boolean> => {
     const config = SOLAR_PROJECT_PHASES.find((c) => c.id === tracking.phase);
@@ -46,9 +38,7 @@ export default function EngineeringNew() {
 
     try {
       await advancePhase.mutateAsync({
-        currentPhaseId: tracking.id,
-        projectId: tracking.project_id,
-        clientId: tracking.client_id || tracking.client?.id,
+        tracking,
         nextPhase: config.next,
         nextPhaseLabel: nextConfig?.label || '',
         notes: nextConfig?.description,
@@ -56,10 +46,13 @@ export default function EngineeringNew() {
       toast.success(`Obra avançada para: ${nextConfig?.shortLabel || nextConfig?.label}!`);
       return true;
     } catch (err: any) {
-      toast.error('Erro ao avançar fase: ' + (err?.message || String(err ?? 'Erro desconhecido')));
+      toast.error('A obra não avançou: ' + (err?.message || 'tente de novo.'));
       return false;
     }
   };
+
+  const open = (activeTrackings ?? []).filter((t: any) => t.phase !== 'finalizado');
+  const staleCount = open.filter((t: any) => daysIn(t.started_at) >= STALE_DAYS).length;
 
   return (
     <div className="flex h-full flex-col">
@@ -70,7 +63,8 @@ export default function EngineeringNew() {
             Engenharia e Obras
           </h1>
           <p className="mt-2 text-zinc-400">
-            Acompanhamento de obras integrado em tempo real ao Portal do Cliente (9 etapas solares).
+            {open.length} {open.length === 1 ? 'obra em andamento' : 'obras em andamento'}
+            {staleCount > 0 && <span className="font-semibold text-red-300"> · {staleCount} há {STALE_DAYS} dias ou mais na mesma etapa</span>}
           </p>
         </div>
       </div>
@@ -106,6 +100,8 @@ export default function EngineeringNew() {
                       const title = tracking.opportunities?.title || (tracking.client ? `Instalação Solar - ${tracking.client.name}` : 'Obra Solar');
                       const power = tracking.client?.system_size_kw || tracking.opportunities?.system_power;
                       const phone = tracking.client?.phone || tracking.opportunities?.phone;
+                      const days = daysIn(tracking.started_at);
+                      const stale = !!col.next && days >= STALE_DAYS;
 
                       return (
                         <div 
@@ -129,9 +125,12 @@ export default function EngineeringNew() {
                                 <Zap className="h-3 w-3" /> {power} kWp
                               </span>
                             )}
-                            <span className="flex items-center gap-1 bg-zinc-800 text-zinc-400 px-2 py-0.5 rounded-md">
+                            <span
+                              title={`Nesta etapa desde ${new Date(tracking.started_at).toLocaleDateString('pt-BR')}`}
+                              className={`flex items-center gap-1 px-2 py-0.5 rounded-md ${stale ? 'bg-red-500/15 font-semibold text-red-300' : 'bg-zinc-800 text-zinc-400'}`}
+                            >
                               <Calendar className="h-3 w-3" />
-                              {new Date(tracking.started_at).toLocaleDateString('pt-BR')}
+                              {col.next ? (days === 0 ? 'Entrou hoje' : `${days} ${days === 1 ? 'dia' : 'dias'} na etapa`) : new Date(tracking.started_at).toLocaleDateString('pt-BR')}
                             </span>
                           </div>
 
@@ -148,7 +147,7 @@ export default function EngineeringNew() {
                                 target="_blank"
                                 rel="noreferrer"
                                 onClick={(e) => e.stopPropagation()}
-                                className="p-1.5 rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 transition-colors"
+                                className="grid h-11 w-11 place-items-center rounded-lg bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 transition-colors sm:h-8 sm:w-8"
                                 title="Notificar via WhatsApp"
                               >
                                 <MessageCircle className="h-3.5 w-3.5" />
@@ -162,7 +161,7 @@ export default function EngineeringNew() {
                                   handleAdvance(tracking);
                                 }}
                                 disabled={advancePhase.isPending}
-                                className="flex items-center gap-1 rounded-lg bg-lime-500/10 hover:bg-lime-500/20 px-2.5 py-1 text-xs font-semibold text-lime-400 transition-all active:scale-95 border border-lime-500/20"
+                                className="flex items-center gap-1 rounded-lg bg-lime-500/10 hover:bg-lime-500/20 px-3 min-h-11 sm:min-h-0 sm:py-1.5 text-xs font-semibold text-lime-400 transition-all active:scale-95 border border-lime-500/20"
                                 title="Avançar para a próxima fase"
                               >
                                 Avançar <ArrowRight className="h-3 w-3" />
@@ -225,7 +224,7 @@ export default function EngineeringNew() {
                 <div className="rounded-xl bg-zinc-900 p-3.5 border border-white/5">
                   <p className="text-[11px] text-zinc-500 font-semibold uppercase mb-1">Potência</p>
                   <p className="text-sm font-semibold text-lime-400">
-                    {selectedTracking.power ? `${selectedTracking.power} kWp` : '6.60 kWp'}
+                    {selectedTracking.power ? `${selectedTracking.power} kWp` : 'Não informada'}
                   </p>
                 </div>
               </div>

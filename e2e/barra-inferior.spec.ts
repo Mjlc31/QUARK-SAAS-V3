@@ -24,6 +24,7 @@ async function abrir(page: Page, caminho: string) {
   await page.route(/\/rest\/v1\/proposals/, (route) => json(route, 200, propostas));
   const contratos = propostas.map((p, i) => ({ id: `c${i}`, proposal_id: p.id, version: 1, status: "gerado", created_at: p.created_at, cliente: p.client_name, kwp: "5,5", valor: "20000" }));
   await page.route(/\/rest\/v1\/generated_contracts/, (route) => json(route, 200, contratos));
+  await page.route(/\/rest\/v1\/whatsapp_messages/, (route) => json(route, 200, [{ id: "m1", chat_id: "5582900000000@c.us", chat_name: "Contato Exemplo", body: "Olá", from_me: false, is_group: false, timestamp: 1_790_000_000 }]));
   const cdp = await page.context().newCDPSession(page);
   await cdp.send("Emulation.setSafeAreaInsetsOverride" as any, { insets: { bottom: SEGURA } } as any);
   await page.goto(caminho);
@@ -77,11 +78,15 @@ test.describe("390px", () => {
     });
   }
 
-  test("conversas: a tela termina acima da barra", async ({ page }) => {
+  test("conversas: a lista e a conversa aberta terminam acima da barra", async ({ page }) => {
     await abrir(page, "/conversations");
-    await page.waitForLoadState("networkidle");
+    await expect(page.getByText("Contato Exemplo")).toBeVisible();
+    await expect.poll(() => coberto(page)).toBeLessThanOrEqual(0);
+    await page.getByText("Contato Exemplo").click();
+    await expect(page.getByRole("link", { name: "Abrir no WhatsApp" }).or(page.getByText("Abrir no WhatsApp"))).toBeVisible();
     const tela = page.locator("main.app-main div.overflow-hidden.rounded-2xl").first();
     await expect.poll(async () => { const t = (await tela.boundingBox())!; return Math.round(t.y + t.height - (await barra(page).boundingBox())!.y); }).toBeLessThanOrEqual(0);
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/conversa-390.png` });
   });
 });
 

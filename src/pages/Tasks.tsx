@@ -219,7 +219,7 @@ const Tasks: React.FC = () => {
   };
 
   return (
-    <div className="space-y-6 animate-enter pb-20">
+    <div className="flex flex-col gap-6 animate-enter pb-20">
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
         <div>
           <h2 className="text-2xl font-bold text-white">Gestão de Tarefas</h2>
@@ -248,13 +248,13 @@ const Tasks: React.FC = () => {
             onClick={() => setIsModalOpen(true)}
             className="flex-1 md:flex-none bg-lime-500 hover:bg-lime-400 text-black px-4 py-2 rounded-xl flex items-center justify-center gap-2 font-bold shadow-lg shadow-lime-500/20 transition-all active:scale-95"
           >
-            <Plus size={18} /> <span className="hidden md:inline">Nova Tarefa</span>
+            <Plus size={18} /> Nova Tarefa
           </button>
         </div>
       </div>
 
-      {/* Alertas Inteligentes: Oportunidades que podem esfriar */}
-      <AttentionAlerts className="mb-2" />
+      {/* Alertas Inteligentes: no celular vêm depois das tarefas, que são o motivo de abrir a tela */}
+      <AttentionAlerts className="max-md:order-last md:mb-2" />
 
       {viewMode === 'list' ? (
         <>

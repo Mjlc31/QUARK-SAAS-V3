@@ -1,243 +1,119 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '../lib/supabaseClient';
-import type { MaintenanceService, MaintenanceStats } from '../types';
+import { confirmWrite, readRows } from '../lib/db';
+import type { ClientIntelligenceRecord, MaintenanceService, MaintenanceStats } from '../types';
 
-const withTimeout = <T,>(p: Promise<T>, ms = 2500): Promise<T> =>
-  Promise.race([p, new Promise<never>((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
-
-export const SAMPLE_MAINTENANCE_SERVICES: MaintenanceService[] = [];
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const OLD_CACHE = 'quark_maintenance_cache';
 
 export function useMaintenance() {
   return useQuery({
     queryKey: ['maintenance_services'],
-    queryFn: async () => {
-      try {
-        const { data: userAuth } = await withTimeout(Promise.resolve(supabase.auth.getUser()), 1000);
-        const userId = userAuth?.user?.id;
-
-        let query = supabase
-          .from('maintenance_services')
-          .select('*')
-          .order('created_at', { ascending: false });
-
-        if (userId) {
-          query = query.or(`user_id.eq.${userId},user_id.is.null`);
-        }
-
-        const { data, error } = await withTimeout(Promise.resolve(query), 1500);
-
-        if (!error && data && data.length > 0) {
-          const cached = localStorage.getItem('quark_maintenance_cache');
-          let merged = [...(data as MaintenanceService[])];
-          if (cached) {
-            try {
-              const localList = JSON.parse(cached) as MaintenanceService[];
-              localList.forEach(localItem => {
-                const existingIdx = merged.findIndex(m => m.id === localItem.id);
-                if (existingIdx === -1) {
-                  merged.unshift(localItem);
-                } else {
-                  // Keep status updated locally if newer
-                  merged[existingIdx] = { ...merged[existingIdx], ...localItem };
-                }
-              });
-            } catch {}
-          }
-          localStorage.setItem('quark_maintenance_cache', JSON.stringify(merged));
-          return merged;
-        }
-      } catch (err) {
-        console.warn('[useMaintenance] Fallback para cache local offline:', err);
-      }
-
-      const cached = localStorage.getItem('quark_maintenance_cache');
-      if (cached) {
-        try {
-          return JSON.parse(cached) as MaintenanceService[];
-        } catch {}
-      }
-
-      localStorage.setItem('quark_maintenance_cache', JSON.stringify(SAMPLE_MAINTENANCE_SERVICES));
-      return SAMPLE_MAINTENANCE_SERVICES;
-    },
+    queryFn: () =>
+      readRows<MaintenanceService>(
+        supabase.from('maintenance_services').select('*').is('deleted_at', null).order('created_at', { ascending: false }),
+      ),
   });
 }
 
-export function useMaintenanceStats() {
+/** Data em que o serviço conta no mês: conclusão, ou a última alteração nos registros antigos sem essa data. */
+const doneOn = (s: MaintenanceService) => (s.completed_date || s.updated_at || '').slice(0, 7);
+
+export function monthStats(services: MaintenanceService[], month: string): MaintenanceStats {
+  const done = services.filter((s) => s.status === 'concluido' && doneOn(s) === month);
+  const revenue = done.reduce((sum, s) => sum + (Number(s.price) || 0), 0);
+  const profit = done.reduce((sum, s) => sum + (Number(s.price) || 0) - (Number(s.cost) || 0), 0);
+  return {
+    totalServices: services.length,
+    completedThisMonth: done.length,
+    revenueThisMonth: revenue,
+    profitThisMonth: profit,
+    monthlyGoal: 10000,
+    avgProfitPerService: revenue > 0 ? (profit / revenue) * 100 : 0,
+  };
+}
+
+/** Clientes com manutenção prevista até `until` (inclui as vencidas). */
+export function useUpcomingMaintenance(until: string) {
   return useQuery({
-    queryKey: ['maintenance_stats'],
-    queryFn: async () => {
-      let services: MaintenanceService[] = [];
-      try {
-        const cached = localStorage.getItem('quark_maintenance_cache');
-        if (cached) {
-          services = JSON.parse(cached);
-        } else {
-          services = SAMPLE_MAINTENANCE_SERVICES;
-        }
-      } catch {
-        services = SAMPLE_MAINTENANCE_SERVICES;
-      }
-
-      let totalServices = services.length;
-      let completedThisMonth = 0;
-      let revenueThisMonth = 0;
-      let profitThisMonth = 0;
-      let monthlyGoal = 10000;
-
-      services.forEach((service) => {
-        if (service.status === 'concluido') {
-          completedThisMonth++;
-          revenueThisMonth += Number(service.price) || 0;
-          profitThisMonth += (Number(service.price) || 0) - (Number(service.cost) || 0);
-        }
-      });
-
-      const avgProfitPerService = revenueThisMonth > 0 ? (profitThisMonth / revenueThisMonth) * 100 : 0;
-
-      return {
-        totalServices,
-        completedThisMonth,
-        revenueThisMonth,
-        profitThisMonth,
-        monthlyGoal,
-        avgProfitPerService,
-      } as MaintenanceStats;
-    },
+    queryKey: ['client_intelligence', 'upcoming', until],
+    queryFn: () =>
+      readRows<ClientIntelligenceRecord & { client_id: string | null; client: { phone: string | null; city: string | null } | null }>(
+        supabase
+          .from('client_intelligence')
+          .select('id, client_id, client_name, system_size_kw, last_maintenance_date, next_maintenance_date, client:client_portal_users(phone, city)')
+          .is('deleted_at', null)
+          .not('next_maintenance_date', 'is', null)
+          .lte('next_maintenance_date', until)
+          .order('next_maintenance_date')
+          .order('client_name') as any,
+      ),
   });
+}
+
+function toRow(service: Partial<MaintenanceService>) {
+  return {
+    client_id: service.client_id && UUID.test(service.client_id) ? service.client_id : null,
+    client_name: service.client_name?.trim() || null,
+    service_type: service.service_type || 'manutencao',
+    status: service.status || (service.scheduled_date ? 'agendado' : 'pendente'),
+    scheduled_date: service.scheduled_date || null,
+    completed_date: service.completed_date || null,
+    price: Number(service.price) || 0,
+    cost: Number(service.cost) || 0,
+    technician: service.technician?.trim() || null,
+    notes: service.notes?.trim() || null,
+    before_photos: service.before_photos || [],
+    after_photos: service.after_photos || [],
+  };
+}
+
+function useMaintenanceMutation<V, R>(mutationFn: (v: V) => Promise<R>) {
+  const queryClient = useQueryClient();
+  return useMutation({ mutationFn, onSuccess: () => queryClient.invalidateQueries({ queryKey: ['maintenance_services'] }) });
 }
 
 export function useCreateMaintenance() {
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationFn: async (service: Partial<MaintenanceService>) => {
-      let currentUserId: string | null = null;
-      try {
-        const { data: userAuth } = await withTimeout(Promise.resolve(supabase.auth.getUser()), 4000);
-        if (userAuth?.user?.id) currentUserId = userAuth.user.id;
-      } catch {}
-
-      const validClientId = service.client_id && service.client_id.length === 36 && !service.client_id.includes('offline') ? service.client_id : null;
-
-      const newRecord: MaintenanceService = {
-        id: crypto.randomUUID(),
-        user_id: currentUserId || 'usr_offline',
-        client_id: validClientId || service.client_id,
-        client_name: service.client_name || 'Cliente Avulso',
-        service_type: service.service_type || 'manutencao',
-        status: service.status || 'pendente',
-        scheduled_date: service.scheduled_date,
-        completed_date: service.completed_date,
-        price: Number(service.price) || 0,
-        cost: Number(service.cost) || 0,
-        technician: service.technician || '',
-        notes: service.notes || '',
-        before_photos: service.before_photos || [],
-        after_photos: service.after_photos || [],
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
-      };
-
-      // Persist locally
-      const cached = localStorage.getItem('quark_maintenance_cache');
-      const list: MaintenanceService[] = cached ? JSON.parse(cached) : [...SAMPLE_MAINTENANCE_SERVICES];
-      list.unshift(newRecord);
-      localStorage.setItem('quark_maintenance_cache', JSON.stringify(list));
-
-      try {
-        const res = await fetch('/api/maintenance/services', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(newRecord),
-        });
-        if (res.ok) {
-          const json = await res.json();
-          if (json.success && json.service) {
-            newRecord.id = json.service.id;
-          }
-        }
-      } catch (e) {
-        console.warn('[useCreateMaintenance] Salvo em cache local offline:', e);
-      }
-
-      return newRecord;
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['maintenance_services'] });
-      queryClient.invalidateQueries({ queryKey: ['maintenance_stats'] });
-    },
-  });
+  return useMaintenanceMutation((service: Partial<MaintenanceService>) =>
+    confirmWrite<MaintenanceService>(supabase.from('maintenance_services').insert(toRow(service)).select()),
+  );
 }
 
 export function useUpdateMaintenance() {
-  const queryClient = useQueryClient();
-
-  return useMutation({
-    mutationFn: async ({ id, ...service }: Partial<MaintenanceService> & { id: string }) => {
-      const cached = localStorage.getItem('quark_maintenance_cache');
-      const list: MaintenanceService[] = cached ? JSON.parse(cached) : [...SAMPLE_MAINTENANCE_SERVICES];
-      const idx = list.findIndex((s) => s.id === id);
-      if (idx !== -1) {
-        list[idx] = { ...list[idx], ...service, updated_at: new Date().toISOString() };
-        localStorage.setItem('quark_maintenance_cache', JSON.stringify(list));
-      }
-
-      try {
-        const res = await fetch('/api/maintenance/services', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ id, ...service }),
-        });
-        if (res.ok) {
-          const json = await res.json();
-          if (json.success && json.service) {
-            return json.service;
-          }
-        }
-      } catch (e) {
-        console.warn('[useUpdateMaintenance] Atualizado localmente offline:', e);
-      }
-
-      return list[idx] || service;
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['maintenance_services'] });
-      queryClient.invalidateQueries({ queryKey: ['maintenance_stats'] });
-    },
-  });
+  return useMaintenanceMutation(({ id, ...patch }: Partial<MaintenanceService> & { id: string }) =>
+    confirmWrite<MaintenanceService>(supabase.from('maintenance_services').update(patch).eq('id', id).select()),
+  );
 }
 
 export function useDeleteMaintenance() {
-  const queryClient = useQueryClient();
+  return useMaintenanceMutation((id: string) =>
+    confirmWrite<MaintenanceService>(
+      supabase.from('maintenance_services').update({ deleted_at: new Date().toISOString() }).eq('id', id).select(),
+    ),
+  );
+}
 
-  return useMutation({
-    mutationFn: async (id: string) => {
-      const cached = localStorage.getItem('quark_maintenance_cache');
-      const list: MaintenanceService[] = cached ? JSON.parse(cached) : [...SAMPLE_MAINTENANCE_SERVICES];
-      const filtered = list.filter((s) => s.id !== id);
-      localStorage.setItem('quark_maintenance_cache', JSON.stringify(filtered));
+/**
+ * Até 12/2026 esta tela gravava só no navegador. Devolve o que a pessoa cadastrou neste aparelho
+ * e nunca chegou ao banco (os exemplos fictícios tinham id a0000000-…).
+ */
+export function strandedServices(saved: MaintenanceService[]): MaintenanceService[] {
+  try {
+    const list = JSON.parse(localStorage.getItem(OLD_CACHE) || '[]') as MaintenanceService[];
+    const known = new Set(saved.map((s) => s.id));
+    return list.filter((s) => s?.id && !s.id.startsWith('a0000000-') && !known.has(s.id));
+  } catch {
+    return [];
+  }
+}
 
-      const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
-      if (isUuid) {
-        try {
-          await withTimeout(
-            Promise.resolve(
-              supabase
-                .from('maintenance_services')
-                .update({ deleted_at: new Date().toISOString() })
-                .eq('id', id)
-            ),
-            3000
-          );
-        } catch (e) {
-          console.warn('[useDeleteMaintenance] Deletado localmente offline:', e);
-        }
-      }
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['maintenance_services'] });
-      queryClient.invalidateQueries({ queryKey: ['maintenance_stats'] });
-    },
+export const forgetStrandedServices = () => localStorage.removeItem(OLD_CACHE);
+
+export function useRecoverMaintenance() {
+  return useMaintenanceMutation(async (services: MaintenanceService[]) => {
+    // Mesmo id: reenviar não duplica, e um serviço já excluído no banco não volta.
+    const rows = services.map((s) => ({ ...toRow(s), id: UUID.test(s.id) ? s.id : crypto.randomUUID(), created_at: s.created_at }));
+    await readRows(supabase.from('maintenance_services').upsert(rows, { onConflict: 'id', ignoreDuplicates: true }).select());
+    forgetStrandedServices();
   });
 }

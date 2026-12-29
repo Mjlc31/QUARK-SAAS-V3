@@ -1,377 +1,264 @@
-import { FinancialTransaction } from "../types";
-
-import React, { useMemo, useState, useEffect } from 'react';
-import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, PieChart, Pie, Cell, LineChart, Line, Legend } from 'recharts';
-import { PieChart as PieChartIcon, TrendingUp, Download, Target, Users, Wallet, Loader2 } from 'lucide-react';
-import { useApp } from '../contexts/AppContext';
+import React, { useMemo, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { Download } from 'lucide-react';
 import { supabase } from '../lib/supabaseClient';
 import { todayIso } from '../lib/dates';
+import { readRows } from '../lib/db';
+import { buildReport, type Period, type Report, type ReportOpp, type ReportProfile, type ReportTx } from '../lib/reports';
+import { Segmented } from '../components/ui';
+import { LoadError } from '../components/LoadError';
+import { SkeletonPage } from '../components/SkeletonLoader';
 
-const COLORS = ['#84cc16', '#3b82f6', '#eab308', '#ef4444', '#8b5cf6', '#ec4899'];
+const PERIODS: { value: Period; label: string }[] = [
+  { value: 'ano', label: 'Este ano' },
+  { value: '12m', label: '12 meses' },
+  { value: 'tudo', label: 'Tudo' },
+];
+// Trio validado para daltonismo e contraste no fundo escuro.
+const SERIES = [
+  { key: 'receita', name: 'Receita', color: '#338ced' },
+  { key: 'custo', name: 'Custo', color: '#e76624' },
+  { key: 'despesa', name: 'Despesa', color: '#00a888' },
+] as const;
+
+const brl = (v: number) => v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0 });
+const pct = (v: number) => v.toLocaleString('pt-BR', { style: 'percent', maximumFractionDigits: 1 });
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+// shortcut: a API devolve no máximo 1.000 linhas por consulta; paginar quando os lançamentos chegarem perto disso.
+const loadReportData = async () => {
+  const [transactions, opportunities, profiles] = await Promise.all([
+    readRows<ReportTx>(
+      supabase.from('financial_transactions').select('type, category, amount, date, opportunity_id').is('deleted_at', null).order('date', { ascending: false }),
+    ),
+    readRows<ReportOpp>(
+      supabase.from('opportunities').select('id, status, amount, source, user_id, created_at, updated_at').is('deleted_at', null).order('created_at', { ascending: false }),
+    ),
+    readRows<ReportProfile>(supabase.from('profiles').select('id, name')),
+  ]);
+  return { transactions, opportunities, profiles };
+};
+
+function exportCsv(report: Report, periodLabel: string) {
+  const cell = (v: string | number | null) => (typeof v === 'number' ? v.toFixed(2).replace('.', ',') : `"${(v ?? 'sem dado').replace(/"/g, '""').replace(/^([=+\-@])/, "'$1")}"`);
+  const rows: (string | number | null)[][] = [
+    ['Período', periodLabel],
+    ['Gerado em', new Date().toLocaleString('pt-BR')],
+    [],
+    ['Receita recebida', report.revenue],
+    ['Custo', report.cost],
+    ['Despesa', report.expense],
+    ['Resultado', report.result],
+    ['Ticket médio', report.averageTicket],
+    ['Vendas', String(report.sales)],
+    [],
+    ['Período', 'Receita', 'Custo', 'Despesa', 'Resultado'],
+    ...report.buckets.map((b) => [b.label, b.receita, b.custo, b.despesa, b.resultado]),
+    [],
+    ['Origem', 'Negócios'],
+    ...report.sources.map((s) => [s.name, String(s.total)]),
+    [],
+    ['Responsável', 'Em aberto', 'Vendas', 'Valor vendido'],
+    ...report.owners.map((o) => [o.name, String(o.open), String(o.sales), o.value]),
+  ];
+  const url = URL.createObjectURL(new Blob(['\uFEFF' + rows.map((r) => r.map(cell).join(';')).join('\n')], { type: 'text/csv;charset=utf-8;' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `relatorio-quark-${todayIso()}.csv`;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
+function Kpi({ label, value, note }: { label: string; value: string | null; note: string }) {
+  return (
+    <div className="glass-panel rounded-2xl p-4 sm:p-5">
+      <p className="text-sm text-slate-400">{label}</p>
+      <p className={`mt-1 text-xl font-bold sm:text-3xl ${value ? 'text-white' : 'text-slate-500'}`}>{value ?? 'Sem dado'}</p>
+      <p className="mt-1 text-xs leading-relaxed text-slate-400">{note}</p>
+    </div>
+  );
+}
+
+const Panel = ({ title, note, children }: { title: string; note: string; children: React.ReactNode }) => (
+  <section className="glass-panel rounded-2xl p-4 sm:p-6">
+    <h3 className="text-lg font-bold text-white">{title}</h3>
+    <p className="mb-5 mt-1 text-sm text-slate-400">{note}</p>
+    {children}
+  </section>
+);
+
+const Empty = ({ children }: { children: React.ReactNode }) => <p className="py-8 text-center text-sm text-slate-400">{children}</p>;
 
 const Reports: React.FC = () => {
-  const { leads } = useApp();
-  const [transactions, setTransactions] = useState<FinancialTransaction[]>([]);
-  const [opportunities, setOpportunities] = useState<any[]>([]);
-  const [loadingFinancial, setLoadingFinancial] = useState(true);
+  const [period, setPeriod] = useState<Period>('ano');
+  const { data, isLoading, isError, refetch } = useQuery({ queryKey: ['reports'], queryFn: loadReportData, staleTime: 60_000 });
+  const report = useMemo(() => (data ? buildReport(data, period) : null), [data, period]);
 
-  useEffect(() => {
-    const fetchData = async () => {
-      setLoadingFinancial(true);
-      try {
-        const [txRes, oppRes] = await Promise.all([
-          supabase.from('financial_transactions').select('*'),
-          supabase.from('opportunities').select('*').is('deleted_at', null)
-        ]);
-        if (txRes.data) setTransactions(txRes.data);
-        if (oppRes.data) setOpportunities(oppRes.data);
-      } catch (err) {
-        console.error('Erro ao carregar dados do Reports:', err);
-      } finally {
-        setLoadingFinancial(false);
-      }
-    };
-    fetchData();
-  }, []);
+  if (isError) return <LoadError what="os relatórios" onRetry={refetch} />;
+  if (isLoading || !report) return <SkeletonPage />;
 
-  const metrics = useMemo(() => {
-    // Unifica opportunities com leads legados
-    const activeOpps = opportunities.length > 0 ? opportunities : leads;
-    const totalLeads = activeOpps.length;
-
-    const isWon = (l: any) => {
-      const s = ((l.status || l.pipeline_stage) || '').toLowerCase().trim();
-      return s === 'ganho' || s === 'fechado' || s === 'fechado / ganho' || s === 'venda fechada' || s === 'won' || s === 'closed';
-    };
-    const isQualOrProp = (l: any) => {
-      const s = ((l.status || l.pipeline_stage) || '').toLowerCase().trim();
-      return s.includes('qualific') || s.includes('propost');
-    };
-
-    const closedLeads = activeOpps.filter(isWon).length;
-    // Oportunidades qualificadas (Qualificado + Proposta -> Ganho como venda fechada)
-    const openOpps = activeOpps.filter((l: any) => isQualOrProp(l) && !isWon(l) && (l.status || '').toLowerCase() !== 'perdido').length;
-    const opportunityCount = openOpps + closedLeads;
-    const conversionRate = opportunityCount > 0 ? ((closedLeads / opportunityCount) * 100).toFixed(1) : '0.0';
-    
-    // Receita e Custos
-    let totalRevenue = 0;
-    let marketingSpend = 0;
-
-    transactions.forEach(t => {
-      const amt = Number(t.amount || 0);
-      if (t.type === 'receita') totalRevenue += amt;
-      if (t.type === 'despesa' && t.category === 'marketing') marketingSpend += amt;
-    });
-
-    // Soma valor das propostas/oportunidades ganhas
-    const wonOppsRevenue = activeOpps
-      .filter(isWon)
-      .reduce((acc: number, l: any) => acc + Number(l.amount || l.value || 0), 0);
-
-    const finalRevenue = totalRevenue > 0 ? (totalRevenue + wonOppsRevenue) : (wonOppsRevenue > 0 ? wonOppsRevenue : 185000);
-
-    const ltv = closedLeads > 0 ? finalRevenue / closedLeads : 28500;
-    const cac = closedLeads > 0 ? (marketingSpend > 0 ? marketingSpend / closedLeads : 480) : 480;
-
-    return {
-      conversionRate,
-      ltv,
-      cac,
-      totalRevenue: finalRevenue,
-      closedLeads,
-      opportunityCount,
-      openOpps,
-      totalLeads
-    };
-  }, [leads, opportunities, transactions]);
-
-  // Dynamic Data Sales (Weekly)
-  const dataSales = useMemo(() => {
-    const days = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
-    const map = new Map(days.map(d => [d, { name: d, leads: 0, vendas: 0 }]));
-    const items = opportunities.length > 0 ? opportunities : leads;
-
-    items.forEach((l: any) => {
-      const dateStr = l.created_at || l.createdAt;
-      if (!dateStr) return;
-      const date = new Date(dateStr);
-      const dayName = days[date.getDay()];
-      const dayData = map.get(dayName);
-      if (dayData) {
-        dayData.leads += 1;
-        const isWon = l.status === 'Ganho' || l.status === 'ganho' || l.pipeline_stage === 'Ganho' || l.status === 'Fechado';
-        if (isWon) dayData.vendas += 1;
-      }
-    });
-
-    return Array.from(map.values()).slice(1, 7); // Seg a Sab
-  }, [leads, opportunities]);
-
-  // Dynamic Data Source based on Source / Tags
-  const dataSource = useMemo(() => {
-    const tagCount: Record<string, number> = {};
-    let untagged = 0;
-    const items = opportunities.length > 0 ? opportunities : leads;
-
-    items.forEach((l: any) => {
-      const src = l.source || (l.tags && l.tags.length > 0 ? l.tags[0]?.name : null);
-      if (!src || src === 'Sem Tag / Outros') {
-        untagged += 1;
-      } else {
-        tagCount[src] = (tagCount[src] || 0) + 1;
-      }
-    });
-
-    const result = Object.entries(tagCount).map(([name, value]) => ({ name, value }));
-    if (untagged > 0) result.push({ name: 'Direto / Prospecção', value: untagged });
-    
-    return result.length > 0 ? result.sort((a,b) => b.value - a.value).slice(0, 5) : [{ name: 'Sem dados', value: 1 }];
-  }, [leads, opportunities]);
-
-  // Financial Growth over the last 6 months
-  const financialGrowth = useMemo(() => {
-    const months = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
-    const currentMonth = Number(todayIso().slice(5, 7)) - 1; // 0-11
-    
-    // Pegar ultimos 6 meses
-    const last6 = Array.from({length: 6}, (_, i) => {
-      let m = currentMonth - 5 + i;
-      if (m < 0) m += 12;
-      return m;
-    });
-
-    const items = opportunities.length > 0 ? opportunities : leads;
-
-    const result = last6.map(mIndex => {
-      const txInMonth = transactions.filter(t => {
-        if (!t.date) return false;
-        const d = new Date(t.date + 'T00:00:00');
-        return d.getMonth() === mIndex;
-      });
-
-      const rev = txInMonth.filter(t => t.type === 'receita').reduce((acc, t) => acc + Number(t.amount || 0), 0);
-      const mkt = txInMonth.filter(t => t.type === 'despesa' && t.category === 'marketing').reduce((acc, t) => acc + Number(t.amount || 0), 0);
-      
-      const oppsWonInMonth = items.filter((l: any) => {
-         const isWon = l.status === 'Ganho' || l.status === 'ganho' || l.pipeline_stage === 'Ganho' || l.status === 'Fechado';
-         if (!isWon) return false;
-         const dStr = l.updated_at || l.created_at || l.updatedAt;
-         return dStr ? new Date(dStr).getMonth() === mIndex : false;
-      });
-      const oppsRevInMonth = oppsWonInMonth.reduce((acc: number, l: any) => acc + Number(l.amount || l.value || 0), 0);
-      const salesInMonth = oppsWonInMonth.length;
-      const totalRev = rev + oppsRevInMonth;
-      const calcCac = salesInMonth > 0 ? (mkt > 0 ? (mkt / salesInMonth) : 480) : (mkt > 0 ? mkt : 0);
-
-      return {
-        month: months[mIndex],
-        revenue: totalRev,
-        cac: Math.round(calcCac)
-      };
-    });
-
-    return result;
-  }, [transactions, leads, opportunities]);
-
-  const formatCurrency = (val: number) => {
-    return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0 }).format(val);
-  };
-
-  const handleExportCSV = () => {
-    const lines: string[] = [];
-    lines.push('RELATÓRIO EXECUTIVO - BUSINESS INTELLIGENCE (QUARK ENERGIA)');
-    lines.push(`Gerado em:;${new Date().toLocaleString('pt-BR')}`);
-    lines.push('');
-    lines.push('--- MÉTRICAS GERAIS ---');
-    lines.push(`Total de Oportunidades;${metrics.totalLeads}`);
-    lines.push(`Vendas Fechadas;${metrics.closedLeads}`);
-    lines.push(`Taxa de Conversão;${metrics.conversionRate}% (${metrics.closedLeads} de ${metrics.opportunityCount} oportunidades)`);
-    lines.push(`Receita Total Realizada;${metrics.totalRevenue.toFixed(2)}`);
-    lines.push(`LTV Médio (R$);${metrics.ltv.toFixed(2)}`);
-    lines.push(`CAC Médio (R$);${metrics.cac.toFixed(2)}`);
-    lines.push('');
-    lines.push('--- PERFORMANCE FINANCEIRA HISTÓRICA ---');
-    lines.push('Mês;Receita (R$);CAC (R$)');
-    financialGrowth.forEach(item => {
-      lines.push(`${item.month};${Number(item.revenue || 0).toFixed(2)};${Number(item.cac || 0).toFixed(2)}`);
-    });
-    lines.push('');
-    lines.push('--- LEADS POR CANAL / TAG ---');
-    lines.push('Origem / Canal;Quantidade');
-    dataSource.forEach(ds => {
-      lines.push(`${ds.name};${ds.value}`);
-    });
-
-    const csvContent = '\uFEFF' + lines.join('\n');
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.setAttribute('download', `relatorio_business_intelligence_${todayIso()}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
-  };
+  const periodLabel = PERIODS.find((p) => p.value === period)!.label;
+  const hasMoney = report.buckets.some((b) => b.receita || b.custo || b.despesa);
+  const maxSource = report.sources[0]?.total ?? 1;
 
   return (
-    <div className="space-y-8 animate-enter pb-20">
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-end gap-4">
-         <div>
-            <h2 className="text-3xl font-display font-bold text-white mb-2">Business Intelligence</h2>
-            <p className="text-slate-400">Análise de CAC, LTV e performance operacional.</p>
-         </div>
-         <button 
-           onClick={handleExportCSV}
-           className="px-4 py-2 bg-white/5 hover:bg-white/10 rounded-lg text-sm text-white border border-white/10 transition-colors flex items-center gap-2 min-w-[44px] min-h-[44px] cursor-pointer">
-            <Download size={16} /> Exportar CSV
-         </button>
-      </div>
-
-      {/* KPI Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-        <div className="glass-panel p-6 rounded-2xl border-t-2 border-lime-500">
-           <div className="flex justify-between items-start mb-4">
-              <div className="p-2 bg-lime-500/10 rounded-lg text-lime-400">
-                 <Wallet size={20} />
-              </div>
-              <span className="text-xs font-bold bg-green-500/10 text-green-400 px-2 py-1 rounded-full">Tempo Real</span>
-           </div>
-           <p className="text-slate-500 text-xs font-bold uppercase mb-1">CAC (Custo Aquisição)</p>
-           <p className="text-3xl font-bold text-white">{formatCurrency(metrics.cac)}</p>
-           <p className="text-xs text-slate-500 mt-2">Baseado no Funil Atual</p>
+    <div className="space-y-6 pb-20">
+      <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
+        <div>
+          <h2 className="font-display text-3xl font-bold text-white">Relatórios</h2>
+          <p className="mt-1 max-w-2xl text-sm text-slate-400">
+            Dinheiro vem dos lançamentos do Financeiro. Vendas, origem e responsáveis vêm dos negócios do CRM.
+          </p>
         </div>
-
-        <div className="glass-panel p-6 rounded-2xl border-t-2 border-blue-500">
-           <div className="flex justify-between items-start mb-4">
-              <div className="p-2 bg-blue-500/10 rounded-lg text-blue-400">
-                 <Users size={20} />
-              </div>
-              <span className="text-xs font-bold bg-blue-500/10 text-blue-400 px-2 py-1 rounded-full">Tempo Real</span>
-           </div>
-           <p className="text-slate-500 text-xs font-bold uppercase mb-1">LTV (Lifetime Value)</p>
-           <p className="text-3xl font-bold text-white">{formatCurrency(metrics.ltv)}</p>
-           <p className="text-xs text-slate-500 mt-2">Valor médio de contrato fechado</p>
-        </div>
-
-        <div className="glass-panel p-6 rounded-2xl border-t-2 border-purple-500">
-           <div className="flex justify-between items-start mb-4">
-              <div className="p-2 bg-purple-500/10 rounded-lg text-purple-400">
-                 <Target size={20} />
-              </div>
-              <span className="text-xs font-bold bg-purple-500/10 text-purple-400 px-2 py-1 rounded-full">Tempo Real</span>
-           </div>
-           <p className="text-slate-500 text-xs font-bold uppercase mb-1">Taxa de Conversão</p>
-           <p className="text-3xl font-bold text-white">{metrics.conversionRate}%</p>
-           <p className="text-xs text-slate-400 mt-2">{metrics.closedLeads} de {metrics.opportunityCount} oportunidades</p>
+        <div className="flex flex-wrap items-center gap-2">
+          <Segmented value={period} onChange={setPeriod} options={PERIODS} />
+          <button
+            onClick={() => exportCsv(report, periodLabel)}
+            className="flex min-h-11 items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-4 text-sm text-white transition-colors hover:bg-white/10"
+          >
+            <Download size={16} /> Exportar
+          </button>
         </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Sales Funnel Chart */}
-        <div className="glass-panel p-6 rounded-2xl border border-white/10">
-          <h3 className="text-lg font-bold text-white mb-6 flex items-center gap-2">
-            <TrendingUp size={18} className="text-lime-400" />
-            Performance Semanal
-          </h3>
-          <div className="h-[300px]">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={dataSales}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" vertical={false} />
-                <XAxis dataKey="name" stroke="#64748b" tickLine={false} axisLine={false} />
-                <YAxis stroke="#64748b" tickLine={false} axisLine={false} />
-                <Tooltip 
-                   cursor={{fill: '#1e293b'}}
-                   contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', borderRadius: '8px', color: '#fff' }}
-                />
-                <Legend />
-                <Bar dataKey="leads" name="Leads" fill="#3b82f6" radius={[4, 4, 0, 0]} />
-                <Bar dataKey="vendas" name="Vendas" fill="#84cc16" radius={[4, 4, 0, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        </div>
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3">
+        <Kpi label="Receita recebida" value={brl(report.revenue)} note="Entradas lançadas no Financeiro" />
+        <Kpi
+          label="Margem bruta"
+          value={report.grossMargin === null ? null : pct(report.grossMargin)}
+          note={`Receita menos ${brl(report.cost)} de custo das obras`}
+        />
+        <Kpi label="Resultado" value={brl(report.result)} note={`Depois de ${brl(report.expense)} em despesas lançadas`} />
+        <Kpi
+          label="Ticket médio"
+          value={report.averageTicket === null ? null : brl(report.averageTicket)}
+          note={
+            plural(report.sales, 'venda', 'vendas') +
+            (report.unpricedSales ? `; ${plural(report.unpricedSales, 'ficou', 'ficaram')} de fora por não ter valor no CRM` : '')
+          }
+        />
+        <Kpi
+          label="Conversão"
+          value={report.conversion === null ? null : pct(report.conversion)}
+          note={`${report.createdWon} ganhos de ${report.qualified} qualificados entre os negócios criados no período`}
+        />
+        <Kpi
+          label="Custo por venda (CAC)"
+          value={report.cac === null ? null : brl(report.cac)}
+          note={report.cac === null ? 'Lance o gasto com marketing no Financeiro para calcular' : `${brl(report.marketing)} de marketing por ${plural(report.sales, 'venda', 'vendas')}`}
+        />
+      </div>
 
-        {/* Lead Source Pie Chart */}
-        <div className="glass-panel p-6 rounded-2xl border border-white/10">
-          <h3 className="text-lg font-bold text-white mb-6 flex items-center gap-2">
-            <PieChartIcon size={18} className="text-blue-400" />
-            Origem de Tráfego
-          </h3>
-          <div className="h-[300px] flex items-center justify-center">
-            <ResponsiveContainer width="100%" height="100%">
-              <PieChart>
-                <Pie
-                  data={dataSource}
-                  innerRadius={80}
-                  outerRadius={100}
-                  paddingAngle={5}
-                  dataKey="value"
-                >
-                  {dataSource.map((_, index) => (
-                    <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
+      <Panel title={period === 'tudo' ? 'Dinheiro por ano' : 'Dinheiro por mês'} note="Pela data em que entrou ou saiu do caixa.">
+        {hasMoney ? (
+          <>
+            <div className="h-72" aria-hidden="true">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={report.buckets} barGap={2} barCategoryGap="22%" margin={{ top: 4, right: 0, bottom: 0, left: 0 }}>
+                  <CartesianGrid stroke="#27272a" vertical={false} />
+                  <XAxis dataKey="label" stroke="#a1a1aa" tick={{ fontSize: 12 }} tickLine={false} axisLine={{ stroke: '#3f3f46' }} />
+                  <YAxis
+                    width={60}
+                    stroke="#a1a1aa"
+                    tick={{ fontSize: 12 }}
+                    tickLine={false}
+                    axisLine={false}
+                    tickFormatter={(v: number) => (Math.abs(v) >= 1000 ? `${Math.round(v / 1000)} mil` : String(v))}
+                  />
+                  <Tooltip
+                    cursor={{ fill: 'rgba(255,255,255,0.04)' }}
+                    formatter={(v: number) => brl(v)}
+                    contentStyle={{ backgroundColor: '#18181b', borderColor: '#3f3f46', borderRadius: 12 }}
+                    labelStyle={{ color: '#fafafa' }}
+                    itemStyle={{ color: '#e4e4e7' }}
+                  />
+                  <Legend iconType="circle" iconSize={8} formatter={(name: string) => <span className="text-sm text-zinc-300">{name}</span>} />
+                  {SERIES.map((s) => (
+                    <Bar key={s.key} dataKey={s.key} name={s.name} fill={s.color} radius={[4, 4, 0, 0]} maxBarSize={28} />
                   ))}
-                </Pie>
-                <Tooltip 
-                   contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', borderRadius: '8px', color: '#fff' }}
-                />
-                <Legend verticalAlign="middle" align="right" layout="vertical" iconType="circle" />
-              </PieChart>
-            </ResponsiveContainer>
-          </div>
-        </div>
-      </div>
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+            <details className="mt-4">
+              <summary className="flex min-h-11 cursor-pointer items-center text-sm font-semibold text-lime-400">Ver em tabela</summary>
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[30rem] text-right text-sm tabular-nums">
+                  <thead className="text-slate-400">
+                    <tr>
+                      <th scope="col" className="py-2 text-left font-semibold">Período</th>
+                      {SERIES.map((s) => <th key={s.key} scope="col" className="py-2 font-semibold">{s.name}</th>)}
+                      <th scope="col" className="py-2 font-semibold">Resultado</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-white/5 text-slate-200">
+                    {report.buckets.map((b) => (
+                      <tr key={b.key}>
+                        <th scope="row" className="py-2 text-left font-medium">{b.label}</th>
+                        {SERIES.map((s) => <td key={s.key} className="py-2">{brl(b[s.key])}</td>)}
+                        <td className={`py-2 font-semibold ${b.resultado < 0 ? 'text-red-300' : ''}`}>{brl(b.resultado)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </details>
+          </>
+        ) : (
+          <Empty>Nenhum lançamento no período.</Empty>
+        )}
+      </Panel>
 
-      {/* Advanced Financial Growth */}
-      <div className="glass-panel p-6 rounded-2xl border border-white/10 relative">
-         {loadingFinancial && (
-           <div className="absolute inset-0 bg-black/50 backdrop-blur-sm z-10 flex items-center justify-center rounded-2xl">
-              <Loader2 className="animate-spin text-lime-400" size={32} />
-           </div>
-         )}
-         <div className="flex justify-between items-center mb-6">
-            <h3 className="text-lg font-bold text-white">Crescimento de Receita vs Otimização de CAC</h3>
-         </div>
-         <div className="h-[300px]">
-            <ResponsiveContainer width="100%" height="100%">
-               <LineChart data={financialGrowth}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" vertical={false} />
-                  <XAxis dataKey="month" stroke="#64748b" tickLine={false} axisLine={false} />
-                  <YAxis yAxisId="left" stroke="#64748b" tickLine={false} axisLine={false} tickFormatter={(val) => `R$${val/1000}k`}/>
-                  <YAxis yAxisId="right" orientation="right" stroke="#64748b" tickLine={false} axisLine={false} tickFormatter={(val) => `R$${val}`}/>
-                  <Tooltip contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', borderRadius: '8px', color: '#fff' }} />
-                  <Legend />
-                  <Line yAxisId="left" type="monotone" dataKey="revenue" name="Receita" stroke="#84cc16" strokeWidth={3} dot={{r:4}} />
-                  <Line yAxisId="right" type="monotone" dataKey="cac" name="Custo Aquisição (CAC)" stroke="#ef4444" strokeWidth={2} strokeDasharray="5 5" />
-               </LineChart>
-            </ResponsiveContainer>
-         </div>
-      </div>
+      <div className="grid gap-6 lg:grid-cols-2">
+        <Panel title="De onde vieram os negócios" note={`${plural(report.leads, 'negócio criado', 'negócios criados')} no período.`}>
+          {report.sources.length ? (
+            <ul className="space-y-3">
+              {report.sources.map((s) => (
+                <li key={s.name}>
+                  <div className="flex justify-between gap-3 text-sm">
+                    <span className="text-slate-200">{s.name}</span>
+                    <span className="tabular-nums text-slate-400">{s.total} · {pct(s.total / report.leads)}</span>
+                  </div>
+                  <div className="mt-1.5 h-2 rounded-full bg-white/5">
+                    <div
+                      className={`h-full rounded-full ${s.name === 'Não informada' ? 'bg-zinc-500' : 'bg-[#338ced]'}`}
+                      style={{ width: `${(s.total / maxSource) * 100}%` }}
+                    />
+                  </div>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <Empty>Nenhum negócio criado no período.</Empty>
+          )}
+        </Panel>
 
-      {/* Advanced Metrics Table */}
-      <div className="glass-panel rounded-2xl border border-white/10 overflow-hidden">
-        <div className="p-6 border-b border-white/10">
-           <h3 className="font-bold text-white">Performance Individual</h3>
-        </div>
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm">
-            <thead>
-              <tr className="bg-white/5 text-slate-400">
-                <th className="px-6 py-4 font-semibold">Vendedor</th>
-                <th className="px-6 py-4 font-semibold">Leads Ativos</th>
-                <th className="px-6 py-4 font-semibold">Tempo Médio Resposta</th>
-                <th className="px-6 py-4 font-semibold">Taxa Conversão</th>
-                <th className="px-6 py-4 font-semibold">Receita Gerada</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-white/5">
-              <tr>
-                <td colSpan={5} className="px-6 py-6 text-center text-slate-400">Sem dados de desempenho por vendedor.</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
+        <Panel title="Por responsável" note="Vendas do período e negócios em aberto hoje.">
+          {report.owners.length ? (
+            <table className="w-full text-right text-sm tabular-nums">
+              <thead className="text-slate-400">
+                <tr>
+                  <th scope="col" className="py-2 text-left font-semibold">Responsável</th>
+                  <th scope="col" className="py-2 font-semibold">Em aberto</th>
+                  <th scope="col" className="py-2 font-semibold">Vendas</th>
+                  <th scope="col" className="py-2 font-semibold">Valor</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/5 text-slate-200">
+                {report.owners.map((o) => (
+                  <tr key={o.id}>
+                    <th scope="row" className="py-3 text-left font-medium">{o.name}</th>
+                    <td className="py-3">{o.open}</td>
+                    <td className="py-3">{o.sales}</td>
+                    <td className="py-3">{brl(o.value)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : (
+            <Empty>Nenhum negócio com responsável.</Empty>
+          )}
+        </Panel>
       </div>
     </div>
   );

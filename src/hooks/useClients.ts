@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '../lib/supabaseClient';
+import { confirmWrite, readRows } from '../lib/db';
 import { ClientPortalUser } from '../types';
 
 export type ClientData = ClientPortalUser;
@@ -14,8 +15,6 @@ const sanitizeNumber = (v: unknown): number | null => {
 
 const withTimeout = <T,>(p: Promise<T>, ms = 2500): Promise<T> =>
   Promise.race([p, new Promise<never>((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
-
-export const SAMPLE_CLIENTS: ClientData[] = [];
 
 /** Helper para extrair apenas dígitos */
 const onlyDigits = (str?: string | null): string => (typeof str === 'string' ? str.replace(/\D/g, '') : '');
@@ -93,8 +92,8 @@ export function useClients(options?: { includeDeleted?: boolean }) {
     staleTime: 5_000,
     queryFn: async () => {
       let remoteClients: ClientData[] | null = null;
+      let failure = '';
 
-      // 1. Tenta buscar direto no Supabase
       try {
         let query = supabase
           .from('client_portal_users')
@@ -106,30 +105,13 @@ export function useClients(options?: { includeDeleted?: boolean }) {
         }
 
         const { data, error } = await withTimeout(Promise.resolve(query), 8000);
-        if (!error && Array.isArray(data) && data.length > 0) {
-          remoteClients = data as ClientData[];
-        }
+        if (error) failure = error.message;
+        else remoteClients = (data ?? []) as ClientData[];
       } catch (err) {
-        console.warn('[useClients] Supabase query falhou ou demorou:', err);
+        failure = err instanceof Error ? err.message : String(err);
       }
 
-      // 2. Se o Supabase falhou, tenta a rota de backend proxy /api/clients
-      if (!remoteClients) {
-        try {
-          const res = await withTimeout(
-            fetch(`/api/clients${includeDeleted ? '?includeDeleted=true' : ''}`),
-            6000
-          );
-          if (res.ok) {
-            const json = await res.json();
-            if (json.success && Array.isArray(json.clients) && json.clients.length > 0) {
-              remoteClients = json.clients as ClientData[];
-            }
-          }
-        } catch (_) {}
-      }
-
-      // 3. Lê o cache local
+      // Cache local
       const cachedRaw = localStorage.getItem('quark_clients_cache');
       let cachedClients: ClientData[] = [];
       try {
@@ -145,10 +127,8 @@ export function useClients(options?: { includeDeleted?: boolean }) {
         return merged;
       }
 
-      // Se ambos falharam (offline) e cache está vazio, usa amostras apenas como fallback de emergência
-      if (!cachedRaw || cachedClients.length === 0) {
-        return SAMPLE_CLIENTS.filter(c => includeDeleted || !c.deleted_at);
-      }
+      // Sem banco: mostra os clientes reais já vistos neste aparelho; sem nenhum, é erro, nunca pessoa inventada.
+      if (cachedClients.length === 0) throw new Error(failure || 'Não foi possível carregar os clientes.');
 
       return cachedClients.filter(c => includeDeleted || !c.deleted_at);
     },
@@ -207,57 +187,19 @@ export function useCreateClient() {
       payload.user_id = currentUserId || defaultAdminUserId;
       if (targetId) payload.id = targetId;
 
-      let savedClient: ClientData = {
-        id: targetId || `cli_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
-        ...payload,
-        created_at: new Date().toISOString(),
-        deleted_at: null,
-      } as ClientData;
-
-      // 1. Tenta persistência primária DIRETA no Supabase Cloud (0 dependência de Docker ou backend local)
-      try {
-        let existingId: string | null = null;
-        if (formattedCpf) {
-          const { data: existing } = await supabase
-            .from('client_portal_users')
-            .select('id')
-            .eq('cpf', formattedCpf)
-            .maybeSingle();
-          if (existing?.id) existingId = existing.id;
-        }
-
-        if (!existingId && cleanEmail) {
-          const { data: existing } = await supabase
-            .from('client_portal_users')
-            .select('id')
-            .eq('email', cleanEmail)
-            .maybeSingle();
-          if (existing?.id) existingId = existing.id;
-        }
-
-        if (existingId) {
-          const { data: updated, error: updErr } = await supabase
-            .from('client_portal_users')
-            .update(payload)
-            .eq('id', existingId)
-            .select()
-            .single();
-          if (!updErr && updated) {
-            savedClient = updated as ClientData;
-          }
-        } else {
-          const { data: inserted, error: insErr } = await supabase
-            .from('client_portal_users')
-            .insert(payload)
-            .select()
-            .single();
-          if (!insErr && inserted) {
-            savedClient = inserted as ClientData;
-          }
-        }
-      } catch (sbErr) {
-        console.warn('[useCreateClient] Supabase direto falhou, usando fallback resiliente:', sbErr);
+      let existingId: string | null = null;
+      for (const [column, value] of [['cpf', formattedCpf], ['email', cleanEmail]] as const) {
+        if (existingId || !value) continue;
+        // Falha na busca interrompe: sem saber se já existe, gravar criaria cadastro repetido.
+        const [existing] = await readRows<{ id: string }>(supabase.from('client_portal_users').select('id').eq(column, value).limit(1));
+        existingId = existing?.id ?? null;
       }
+      const { id: _newId, ...changes } = payload;
+      let savedClient = await confirmWrite<ClientData>(
+        existingId
+          ? supabase.from('client_portal_users').update(changes).eq('id', existingId).select()
+          : supabase.from('client_portal_users').insert(payload).select(),
+      );
 
       // 2. Grava no cache local imediatamente com o ID definitivo do banco
       try {
@@ -278,15 +220,6 @@ export function useCreateClient() {
       } catch (err) {
         console.warn('[useCreateClient] Erro ao gravar cache local:', err);
       }
-
-      // 3. Sincroniza em background com o servidor backend (não bloqueia UI)
-      try {
-        fetch('/api/clients', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(savedClient),
-        }).catch(() => {});
-      } catch (_) {}
 
       return savedClient;
     },
@@ -359,29 +292,15 @@ export function useUpdateClient() {
       if (updates.notes !== undefined) payload.notes = updates.notes?.trim() ? updates.notes.trim() : null;
       if (updates.is_active !== undefined) payload.is_active = updates.is_active;
 
-      // Atualiza no cache local imediatamente
+      const saved = await confirmWrite<ClientData>(supabase.from('client_portal_users').update(payload).eq('id', id).select());
+
       try {
         const cached = localStorage.getItem('quark_clients_cache');
         const list: ClientData[] = cached ? JSON.parse(cached) : [];
-        const idx = list.findIndex(c => c.id === id);
-        if (idx !== -1) {
-          list[idx] = { ...list[idx], ...payload };
-          localStorage.setItem('quark_clients_cache', JSON.stringify(list));
-        }
+        localStorage.setItem('quark_clients_cache', JSON.stringify(list.map((c) => (c.id === id ? { ...c, ...saved } : c))));
       } catch (_) {}
 
-      // Atualiza direto no Supabase (Fonte da Verdade)
-      try {
-        const { data, error } = await withTimeout(
-          Promise.resolve(supabase.from('client_portal_users').update(payload).eq('id', id).select().single()),
-          8000
-        ).catch(() => ({ data: null, error: true }));
-        if (!error && data) return data as ClientData;
-      } catch (e) {
-        console.warn('[useUpdateClient] Erro ao sincronizar Supabase:', e);
-      }
-
-      return { id, ...payload } as ClientData;
+      return saved;
     },
     onSuccess: (updated) => {
       // Atualiza também CRM e Financeiro caso valor ou nome tenham mudado

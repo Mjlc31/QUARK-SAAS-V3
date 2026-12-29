@@ -62,6 +62,7 @@ export function NewOpportunityModal({
     if (!form.title.trim()) return toast.error("Informe o nome do cliente");
     if (phoneError) return toast.error("WhatsApp incompleto");
     if (!services.length) return toast.error("Escolha ao menos um serviço");
+    if (!form.source) return toast.error("Informe a origem: de onde esse cliente veio?");
     // Sem a lista, um cliente repetido seria regravado como "Lead" com valor zero (save_opportunity casa pelo telefone).
     if (!existingOpps) return toast.error("O CRM ainda não carregou. Aguarde ou recarregue antes de cadastrar.");
     setSaving(true);
@@ -279,7 +280,7 @@ export function NewOpportunityModal({
             <Field label="Valor estimado">
               <MoneyInput value={form.amount || null} digits={0} placeholder="0" onChange={(v) => set("amount", v)} />
             </Field>
-            <Field label="Origem">
+            <Field label="Origem *">
               <Select value={form.source} onChange={(e) => set("source", e.target.value)}>
                 <option value="">Selecione…</option>
                 {LEAD_SOURCES.map((s) => (

@@ -365,7 +365,7 @@ function FitPaper({ children }: { children: ReactNode }) {
 /* --------------------------------------------------------------- cliente */
 
 function ClientPicker({ value, onPick }: { value: string | null; onPick: (l: CrmLead) => void }) {
-  const { data: leads } = useCrmLeads();
+  const { data: leads, error } = useCrmLeads();
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
   const selected = findLead(leads, value);
@@ -407,7 +407,7 @@ function ClientPicker({ value, onPick }: { value: string | null; onPick: (l: Crm
                   {l.id === value && <Check className="h-4 w-4 text-lime-400" />}
                 </button>
               ))}
-              {!list.length && <p className="px-3 py-6 text-center text-sm text-zinc-500">{leads ? "Nenhum cliente encontrado" : <Loader2 className="mx-auto h-4 w-4 animate-spin" />}</p>}
+              {!list.length && <p className="px-3 py-6 text-center text-sm text-zinc-500">{error && !leads ? "Não foi possível carregar os clientes" : leads ? "Nenhum cliente encontrado" : <Loader2 className="mx-auto h-4 w-4 animate-spin" />}</p>}
             </div>
           </div>
         </>
