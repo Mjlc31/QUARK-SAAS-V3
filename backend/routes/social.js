@@ -6,7 +6,7 @@ import { fileURLToPath } from 'url';
 import axios from 'axios';
 import { GoogleGenerativeAI } from '@google/generative-ai';
 import { supabase, supabaseAs, hasServiceRoleKey, SUPABASE_ANON_KEY } from '../services/supabase.js';
-import { maceioDay } from '../dates.js';
+import { ERRO_DATA_LOTE, horariosDoLote } from '../lote.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -818,27 +818,6 @@ router.get('/posts', async (req, res) => {
 });
 
 // ─── 6. AGENDAMENTO EM MASSA (Bulk Video Scheduler Cut.Pro) ─────────────────
-/** Instante de cada post do lote. Dia e hora são os de Maceió, seja qual for o fuso do servidor. */
-export function horariosDoLote(total, config, now = new Date()) {
-  const { start_date: startDate, time_of_day: timeOfDay, interval_hours: intervalHours } = config || {};
-  const [h, m] = String(timeOfDay || '').split(':').map((v) => (v === '' ? NaN : Number(v)));
-  const hora = Number.isInteger(h) && h >= 0 && h <= 23 ? h : 18;
-  const minuto = Number.isInteger(m) && m >= 0 && m <= 59 ? m : 0;
-  // Maceió não tem horário de verão: UTC-3 o ano todo.
-  const emMaceio = (dia, hh, mm) => new Date(`${dia}T${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}:00-03:00`);
-
-  const soDia = /^\d{4}-\d{2}-\d{2}$/.test(startDate);
-  // Data sem hora começa na meia-noite de Maceió; sem horário escolhido, vale o padrão de 18h.
-  const base = soDia
-    ? emMaceio(startDate, timeOfDay ? 0 : hora, 0)
-    : startDate ? new Date(startDate) : now;
-
-  return Array.from({ length: total }, (_, index) => {
-    const instante = new Date(base.getTime() + index * (intervalHours || 24) * 60 * 60 * 1000);
-    return (timeOfDay ? emMaceio(maceioDay(instante), hora, minuto) : instante).toISOString();
-  });
-}
-
 router.post('/posts', async (req, res) => {
   try {
     const {
@@ -857,6 +836,7 @@ router.post('/posts', async (req, res) => {
     // CASO A: Upload e Agendamento em Massa (Múltiplos Vídeos com espaçamento inteligente)
     if (Array.isArray(bulk_items) && bulk_items.length > 0) {
       const horarios = horariosDoLote(bulk_items.length, stagger_config);
+      if (!horarios) return res.status(400).json({ success: false, error: ERRO_DATA_LOTE });
 
       bulk_items.forEach((item, index) => {
         const newPost = {
