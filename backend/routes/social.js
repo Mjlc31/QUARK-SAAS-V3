@@ -182,6 +182,10 @@ export async function publishReelToMeta(post, account = null) {
   };
 }
 
+/** Toda conta que sai numa resposta passa por aqui: só o que a tela usa. */
+const CAMPOS_DA_CONTA = ['id', 'username', 'avatar_url', 'media_count'];
+const contaParaTela = (conta) => Object.fromEntries(CAMPOS_DA_CONTA.map((campo) => [campo, conta?.[campo] ?? null]));
+
 // ─── 1. LISTAR CONTAS CONECTADAS ─────────────────────────────────────────────
 router.get('/accounts', async (req, res) => {
   try {
@@ -219,10 +223,10 @@ router.get('/accounts', async (req, res) => {
       }
     }
 
-    res.json({ success: true, accounts });
+    res.json({ success: true, accounts: accounts.map(contaParaTela) });
   } catch (error) {
-    console.error('[SocialAPI] Erro ao buscar contas:', error);
-    res.status(500).json({ success: false, error: error.message });
+    console.error('[SocialAPI] Erro ao buscar contas:', error.message);
+    res.status(500).json({ success: false, error: 'Não foi possível buscar as contas.' });
   }
 });
 
@@ -298,7 +302,7 @@ router.post('/connect', async (req, res) => {
         success: true,
         data: {
           connected: true,
-          account: acc,
+          account: contaParaTela(acc),
           message: 'Conta @quarkenergia conectada e sincronizada com sucesso!'
         }
       });
@@ -313,8 +317,8 @@ router.post('/connect', async (req, res) => {
       }
     });
   } catch (error) {
-    console.error('[SocialAPI] Erro ao iniciar conexão:', error);
-    res.status(500).json({ success: false, error: error.message });
+    console.error('[SocialAPI] Erro ao iniciar conexão:', error.message);
+    res.status(500).json({ success: false, error: 'Não foi possível conectar a conta.' });
   }
 });
 
@@ -579,13 +583,11 @@ router.post('/token/refresh', async (req, res) => {
       timeout: 8000
     });
 
-    const newToken = refreshResp.data?.access_token;
     const expiresIn = refreshResp.data?.expires_in;
     const newExpiresAt = expiresIn ? new Date(Date.now() + expiresIn * 1000).toISOString() : null;
 
     res.json({
       success: true,
-      access_token: newToken,
       expires_at: newExpiresAt,
       message: 'Token renovado por mais 60 dias com sucesso!'
     });
@@ -593,7 +595,7 @@ router.post('/token/refresh', async (req, res) => {
     console.error('[SocialAPI] Erro ao renovar token:', err.response?.data || err.message);
     res.status(400).json({
       success: false,
-      error: err.response?.data?.error?.message || 'Falha ao renovar token com a Meta.'
+      error: 'Falha ao renovar token com a Meta.'
     });
   }
 });
@@ -691,12 +693,12 @@ router.post('/accounts/connect-token', async (req, res) => {
       }, { onConflict: 'username' });
     } catch (_) {}
 
-    res.json({ success: true, account: newAccount });
+    res.json({ success: true, account: contaParaTela(newAccount) });
   } catch (error) {
     console.error('[SocialAPI] Erro ao validar token:', error.response?.data || error.message);
     res.status(400).json({
       success: false,
-      error: error.response?.data?.error?.message || 'Falha ao validar o token com a Meta.'
+      error: 'Falha ao validar o token com a Meta.'
     });
   }
 });
@@ -715,7 +717,8 @@ router.delete('/accounts/:id', async (req, res) => {
 
     res.json({ success: true, message: 'Conta desconectada com sucesso.' });
   } catch (error) {
-    res.status(500).json({ success: false, error: error.message });
+    console.error('[SocialAPI] Erro ao desconectar conta:', error.message);
+    res.status(500).json({ success: false, error: 'Não foi possível desconectar a conta.' });
   }
 });
 
