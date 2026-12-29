@@ -17,6 +17,7 @@ import {
   ChevronRight,
   ChevronLeft,
   HelpCircle,
+  AlertTriangle,
   ExternalLink,
   Sliders,
   Film,
@@ -41,6 +42,7 @@ import {
   SocialAnalytics
 } from '../services/socialService';
 import toast from 'react-hot-toast';
+import { toLocalInput } from '../lib/format';
 import { motion, AnimatePresence } from 'framer-motion';
 import { addDaysIso, maceioDay, todayIso } from '../lib/dates';
 
@@ -76,14 +78,57 @@ const SAMPLE_VIDEOS: BulkUploadItem[] = [
   }
 ];
 
+const SEM_DADOS = 'sem dados';
+const numero = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v.toLocaleString('pt-BR') : SEM_DADOS);
+
+type Situacao = 'agendado' | 'nao_saiu' | 'publicando' | 'publicado' | 'falhou' | 'rascunho' | 'desconhecido';
+
+/** Só vira "Publicado" o que o servidor disse que foi publicado. */
+function situacaoDe(post: SocialPost): Situacao {
+  if (post.status === 'scheduled') {
+    // folga de 5 min para o agendador; data inválida não é "vencida"
+    return Date.parse(post.scheduled_at) < Date.now() - 5 * 60 * 1000 ? 'nao_saiu' : 'agendado';
+  }
+  const nomes: Partial<Record<string, Situacao>> = { publishing: 'publicando', published: 'publicado', failed: 'falhou', draft: 'rascunho' };
+  return nomes[post.status] ?? 'desconhecido';
+}
+
+const SITUACOES: Record<Situacao, { nome: string; selo: string; chip: string; Icone: typeof Clock }> = {
+  agendado: { nome: 'Agendado', selo: 'bg-lime-500 text-black', chip: 'bg-lime-500/20 text-lime-300 border-lime-500/30', Icone: Clock },
+  nao_saiu: { nome: 'Não saiu', selo: 'bg-amber-500 text-black', chip: 'bg-amber-500/20 text-amber-300 border-amber-500/30', Icone: AlertTriangle },
+  publicando: { nome: 'Publicando', selo: 'bg-purple-500 text-white', chip: 'bg-purple-500/20 text-purple-300 border-purple-500/30', Icone: RefreshCw },
+  publicado: { nome: 'Publicado', selo: 'bg-sky-500 text-white', chip: 'bg-sky-500/20 text-sky-300 border-sky-500/30', Icone: CheckCircle2 },
+  falhou: { nome: 'Falhou', selo: 'bg-rose-600 text-white', chip: 'bg-rose-500/20 text-rose-300 border-rose-500/30', Icone: AlertTriangle },
+  rascunho: { nome: 'Rascunho', selo: 'bg-zinc-600 text-white', chip: 'bg-zinc-500/20 text-zinc-300 border-zinc-500/30', Icone: Edit3 },
+  desconhecido: { nome: 'Status desconhecido', selo: 'bg-zinc-700 text-zinc-200', chip: 'bg-zinc-500/20 text-zinc-400 border-zinc-500/30', Icone: HelpCircle }
+};
+
+const podePublicar = (post: SocialPost) => ['agendado', 'nao_saiu', 'falhou'].includes(situacaoDe(post));
+
+/** Motivo da falha, ou aviso de publicação sem link. */
+function avisoDe(post: SocialPost) {
+  const s = situacaoDe(post);
+  if (s === 'falhou') return post.error_message || 'O servidor não informou o motivo.';
+  if (s === 'nao_saiu') return 'O horário passou e o post não saiu. Publique agora ou reagende.';
+  if (s === 'publicado' && !post.published_post_url) return post.error_message || 'Publicado, mas sem o link do post.';
+  return '';
+}
+
+/** O agendado mais perto de sair (a lista do servidor vem do mais novo para o mais velho). */
+const proximo = (posts: SocialPost[]) =>
+  posts
+    .filter(p => situacaoDe(p) === 'agendado')
+    .sort((a, b) => Date.parse(a.scheduled_at) - Date.parse(b.scheduled_at))[0];
+
 export const SocialStudio: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'queue' | 'bulk' | 'accounts'>('queue');
   const [viewMode, setViewMode] = useState<'grid' | 'calendar' | 'table'>('grid');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'scheduled' | 'published'>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'agendado' | 'publicado' | 'falhou' | 'nao_saiu'>('all');
   const [accounts, setAccounts] = useState<SocialAccount[]>([]);
   const [posts, setPosts] = useState<SocialPost[]>([]);
   const [analytics, setAnalytics] = useState<SocialAnalytics | null>(null);
   const [syncingFeed, setSyncingFeed] = useState(false);
+  const [indisponivel, setIndisponivel] = useState(false);
 
   // Contagem regressiva ao vivo para o próximo post
   const [countdown, setCountdown] = useState<string>('00h:00m:00s');
@@ -140,7 +185,7 @@ export const SocialStudio: React.FC = () => {
 
   // Timer de contagem regressiva em tempo real
   useEffect(() => {
-    const nextPost = posts.find(p => p.status === 'scheduled');
+    const nextPost = proximo(posts);
     if (!nextPost || !nextPost.scheduled_at) {
       setCountdown('Fila Vazia');
       return;
@@ -152,7 +197,7 @@ export const SocialStudio: React.FC = () => {
       const diff = target - now;
 
       if (diff <= 0) {
-        setCountdown('Publicando Agora...');
+        setCountdown('Aguardando envio');
       } else {
         const hours = Math.floor(diff / (1000 * 60 * 60));
         const minutes = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
@@ -176,9 +221,10 @@ export const SocialStudio: React.FC = () => {
       setAccounts(accs);
       setPosts(pts);
       setAnalytics(anlt);
+      setIndisponivel(false);
     } catch (err) {
       console.error(err);
-      toast.error('Erro ao carregar dados do Social Studio');
+      setIndisponivel(true);
     }
   };
 
@@ -189,9 +235,10 @@ export const SocialStudio: React.FC = () => {
       const anlt = await socialService.getAnalytics();
       setPosts(pts);
       setAnalytics(anlt);
-      toast.success('Feed sincronizado com o Instagram ao vivo!');
-    } catch (_) {
-      toast.error('Falha ao sincronizar feed.');
+      toast.success('Lista atualizada.');
+    } catch (err: any) {
+      toast.error(err.message);
+      loadData();
     } finally {
       setSyncingFeed(false);
     }
@@ -268,12 +315,11 @@ export const SocialStudio: React.FC = () => {
       toast.loading('Publicando Reels no Instagram...', { id: 'pub' });
       await socialService.publishNow(postId);
       toast.success('Reels publicado no Instagram com sucesso!', { id: 'pub' });
-      loadData();
-      if (selectedPreviewPost?.id === postId) {
-        setSelectedPreviewPost(null);
-      }
     } catch (err: any) {
       toast.error(err.message || 'Erro ao publicar agora', { id: 'pub' });
+    } finally {
+      if (selectedPreviewPost?.id === postId) setSelectedPreviewPost(null);
+      loadData();
     }
   };
 
@@ -284,8 +330,9 @@ export const SocialStudio: React.FC = () => {
       toast.success('Post removido da fila.');
       setPosts(prev => prev.filter(p => p.id !== postId));
       if (selectedPreviewPost?.id === postId) setSelectedPreviewPost(null);
-    } catch (err) {
-      toast.error('Erro ao excluir post.');
+    } catch (err: any) {
+      toast.error(err.message || 'Erro ao excluir post.');
+      loadData();
     }
   };
 
@@ -293,12 +340,16 @@ export const SocialStudio: React.FC = () => {
   const handleOpenEdit = (post: SocialPost) => {
     setEditingPost(post);
     setEditCaption(post.caption || '');
-    setEditScheduledAt(post.scheduled_at ? post.scheduled_at.substring(0, 16) : '');
+    setEditScheduledAt(toLocalInput(post.scheduled_at));
   };
 
   // Salvar edição rápida
   const handleSaveEdit = async () => {
     if (!editingPost) return;
+    if (!editScheduledAt) {
+      toast.error('Escolha a data e o horário.');
+      return;
+    }
     try {
       await socialService.updatePost(editingPost.id, {
         caption: editCaption,
@@ -309,6 +360,7 @@ export const SocialStudio: React.FC = () => {
       loadData();
     } catch (err: any) {
       toast.error(err.message || 'Erro ao salvar alterações.');
+      loadData();
     }
   };
 
@@ -377,9 +429,9 @@ export const SocialStudio: React.FC = () => {
     try {
       const results = await socialService.generateCaptions(aiTopic);
       setAiSuggestions(results);
-      toast.success('3 opções de legendas geradas pela IA da Quark!');
-    } catch (err) {
-      toast.error('Erro ao gerar legendas com IA.');
+      toast.success('Legendas geradas pela IA da Quark!');
+    } catch (err: any) {
+      toast.error(err.message || 'Erro ao gerar legendas com IA.');
     } finally {
       setAiGenerating(false);
     }
@@ -420,6 +472,7 @@ export const SocialStudio: React.FC = () => {
       loadData();
     } catch (err: any) {
       toast.error(err.message || 'Erro ao agendar vídeos.', { id: 'bulk' });
+      loadData();
     }
   };
 
@@ -440,14 +493,19 @@ export const SocialStudio: React.FC = () => {
 
   const filteredPosts = posts.filter(p => {
     if (statusFilter === 'all') return true;
-    return p.status === statusFilter;
+    return situacaoDe(p) === statusFilter;
   });
 
   const mainAccount = accounts[0];
-  const scheduledCount = posts.filter(p => p.status === 'scheduled').length;
-  const publishedCount = posts.filter(p => p.status === 'published').length;
-  const nextScheduledReel = posts.find(p => p.status === 'scheduled');
-  const bestViralReel = posts.find(p => p.id === analytics?.bestReel?.id) || posts[0];
+  const quantos = (s: Situacao) => posts.filter(p => situacaoDe(p) === s).length;
+  const scheduledCount = quantos('agendado');
+  const publishedCount = quantos('publicado');
+  const failedCount = quantos('falhou');
+  const overdueCount = quantos('nao_saiu');
+  const nextScheduledReel = proximo(posts);
+  const bestViralReel = posts.find(p => p.id === analytics?.bestReel?.id);
+  const diasDeAcesso = analytics?.tokenHealth?.daysRemaining;
+  const acessoExpirado = analytics?.tokenHealth?.status === 'expired';
 
   // Helper para renderizar os dias do mês no modo Calendário
   const renderCalendarDays = () => {
@@ -497,12 +555,8 @@ export const SocialStudio: React.FC = () => {
               <div
                 key={p.id}
                 onClick={() => setSelectedPreviewPost(p)}
-                className={`text-[10px] p-1 rounded truncate cursor-pointer flex items-center gap-1 ${
-                  p.status === 'scheduled'
-                    ? 'bg-lime-500/20 text-lime-300 border border-lime-500/30'
-                    : 'bg-sky-500/20 text-sky-300 border border-sky-500/30'
-                }`}
-                title={p.caption}
+                className={`text-[10px] p-1 rounded truncate cursor-pointer flex items-center gap-1 border ${SITUACOES[situacaoDe(p)].chip}`}
+                title={`${SITUACOES[situacaoDe(p)].nome}: ${p.caption}`}
               >
                 <Film size={10} />
                 <span className="truncate">{p.caption.substring(0, 20)}...</span>
@@ -519,6 +573,19 @@ export const SocialStudio: React.FC = () => {
     return days;
   };
 
+  if (indisponivel) {
+    return (
+      <div className="max-w-xl mx-auto mt-10 p-6 rounded-2xl border border-amber-500/40 bg-amber-500/5 text-center space-y-3" role="alert">
+        <AlertTriangle size={28} className="mx-auto text-amber-400" />
+        <h1 className="text-lg font-bold text-white">Estúdio indisponível</h1>
+        <p className="text-sm text-zinc-400">O servidor não respondeu. Nada foi agendado nem publicado agora.</p>
+        <button onClick={loadData} className="px-4 py-2 rounded-xl text-xs font-bold bg-lime-500 hover:bg-lime-400 text-black">
+          Tentar de novo
+        </button>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6 pb-12 max-w-[1400px] mx-auto">
       {/* ─── 0. BARRA DE CONEXÃO E CONTA SOCIAL (Cut.Pro Connection Bar) ────────── */}
@@ -533,16 +600,17 @@ export const SocialStudio: React.FC = () => {
             <div>
               <div className="flex items-center gap-2">
                 <span className="text-xs font-bold text-white">@{accounts[0].username}</span>
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-lime-500/20 text-lime-400 border border-lime-500/30 flex items-center gap-1">
-                  <span className="w-1.5 h-1.5 rounded-full bg-lime-400 animate-ping" />
-                  Meta Graph API Conectada
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-lime-500/20 text-lime-400 border border-lime-500/30">
+                  Conta cadastrada
                 </span>
                 <span className="text-[11px] text-zinc-400 hidden sm:inline">
-                  • {accounts[0].media_count || 168} mídias publicadas
+                  • Mídias: {numero(accounts[0].media_count)}
                 </span>
               </div>
               <p className="text-[11px] text-zinc-400 mt-0.5">
-                Conta comercial vinculada. Token com renovação ativa por mais {analytics?.tokenHealth?.daysRemaining || 58} dias.
+                {acessoExpirado
+                  ? 'O acesso à conta expirou. Reconecte o Instagram.'
+                  : `Dias restantes do acesso: ${numero(diasDeAcesso)}`}
               </p>
             </div>
           </div>
@@ -716,9 +784,6 @@ export const SocialStudio: React.FC = () => {
                   <Clock size={16} />
                   <span>{countdown}</span>
                 </div>
-                <span className="text-[11px] text-zinc-500">
-                  Publicação automatizada em segundo plano
-                </span>
               </div>
             </div>
 
@@ -772,11 +837,12 @@ export const SocialStudio: React.FC = () => {
             <div>
               <div className="flex items-center gap-1">
                 <span className="text-sm font-bold text-white">
-                  @{mainAccount?.username || 'quarkenergia'}
+                  {mainAccount?.username ? `@${mainAccount.username}` : SEM_DADOS}
                 </span>
-                <CheckCircle2 size={13} className="text-sky-400" />
               </div>
-              <span className="text-[10px] text-zinc-500">14.8k seguidores • 168 posts</span>
+              <span className="text-[10px] text-zinc-500">
+                Seguidores: {numero(mainAccount?.followers_count)} • Mídias: {numero(mainAccount?.media_count)}
+              </span>
             </div>
           </div>
         </div>
@@ -788,11 +854,11 @@ export const SocialStudio: React.FC = () => {
             <BarChart3 size={16} className="text-lime-400" />
           </div>
           <div className="text-2xl font-bold text-white mt-2 font-display">
-            {analytics?.avgViews || 2787}{' '}
-            <span className="text-xs font-normal text-lime-400">views/vídeo</span>
+            {numero(analytics?.avgViews)}{' '}
+            {typeof analytics?.avgViews === 'number' && <span className="text-xs font-normal text-lime-400">views/vídeo</span>}
           </div>
           <span className="text-[11px] text-zinc-500 mt-1 block">
-            Taxa de engajamento: <strong>{analytics?.engagementRate || '6.9%'}</strong>
+            Taxa de engajamento: <strong>{analytics?.engagementRate || SEM_DADOS}</strong>
           </span>
         </div>
 
@@ -812,6 +878,12 @@ export const SocialStudio: React.FC = () => {
         </div>
 
         {/* Card 4: Top Viral Reel (Cut.Pro best) */}
+        {!bestViralReel && (
+          <div className="glass-panel p-4 rounded-xl border border-white/10 bg-zinc-900/40">
+            <span className="text-xs font-medium text-zinc-400">Reel mais visto</span>
+            <div className="text-sm text-zinc-500 mt-2">{SEM_DADOS}</div>
+          </div>
+        )}
         {bestViralReel && (
           <div
             onClick={() => setSelectedPreviewPost(bestViralReel)}
@@ -833,13 +905,13 @@ export const SocialStudio: React.FC = () => {
             <div className="min-w-0">
               <div className="flex items-center gap-1 text-[11px] font-bold text-pink-400">
                 <Flame size={12} />
-                <span>Reel Mais Viral do Mês</span>
+                <span>Reel mais visto</span>
               </div>
               <p className="text-xs font-bold text-white truncate mt-0.5">
                 {bestViralReel.caption.substring(0, 30)}...
               </p>
               <span className="text-[11px] text-zinc-400 block mt-0.5">
-                <strong>{bestViralReel.views_count || 4210}</strong> views • 284 likes
+                Views: <strong>{numero(bestViralReel.views_count)}</strong> • Curtidas: {numero(bestViralReel.likes_count)}
               </span>
             </div>
           </div>
@@ -894,7 +966,7 @@ export const SocialStudio: React.FC = () => {
 
         {/* Alternador de Modo de Exibição (Cards vs Calendário Mensal) */}
         {activeTab === 'queue' && (
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <div className="flex items-center bg-zinc-900/60 p-1 rounded-xl border border-white/10">
               <button
                 onClick={() => setViewMode('grid')}
@@ -916,31 +988,22 @@ export const SocialStudio: React.FC = () => {
               </button>
             </div>
 
-            <div className="flex items-center bg-zinc-900/60 p-1 rounded-xl border border-white/10">
-              <button
-                onClick={() => setStatusFilter('all')}
-                className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-all ${
-                  statusFilter === 'all' ? 'bg-white/10 text-white' : 'text-zinc-500'
-                }`}
-              >
-                Todos ({posts.length})
-              </button>
-              <button
-                onClick={() => setStatusFilter('scheduled')}
-                className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-all ${
-                  statusFilter === 'scheduled' ? 'bg-lime-500/20 text-lime-400' : 'text-zinc-500'
-                }`}
-              >
-                Agendados ({scheduledCount})
-              </button>
-              <button
-                onClick={() => setStatusFilter('published')}
-                className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-all ${
-                  statusFilter === 'published' ? 'bg-sky-500/20 text-sky-400' : 'text-zinc-500'
-                }`}
-              >
-                Publicados ({publishedCount})
-              </button>
+            <div className="flex flex-wrap items-center bg-zinc-900/60 p-1 rounded-xl border border-white/10">
+              {([
+                ['all', 'Todos', posts.length, 'bg-white/10 text-white'],
+                ['agendado', 'Agendados', scheduledCount, 'bg-lime-500/20 text-lime-400'],
+                ['publicado', 'Publicados', publishedCount, 'bg-sky-500/20 text-sky-400'],
+                ['falhou', 'Falharam', failedCount, 'bg-rose-500/20 text-rose-400'],
+                ['nao_saiu', 'Não saíram', overdueCount, 'bg-amber-500/20 text-amber-400']
+              ] as const).map(([chave, nome, total, ativo]) => (
+                <button
+                  key={chave}
+                  onClick={() => setStatusFilter(chave)}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-all ${statusFilter === chave ? ativo : 'text-zinc-500'}`}
+                >
+                  {nome} ({total})
+                </button>
+              ))}
             </div>
           </div>
         )}
@@ -1028,17 +1091,15 @@ export const SocialStudio: React.FC = () => {
                     <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-black/30" />
 
                     <div className="absolute top-3 left-3 flex items-center gap-1.5">
-                      {post.status === 'scheduled' ? (
-                        <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-lime-500 text-black flex items-center gap-1 shadow-md shadow-lime-500/20">
-                          <Clock size={11} />
-                          Agendado
-                        </span>
-                      ) : (
-                        <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-sky-500 text-white flex items-center gap-1 shadow-md shadow-sky-500/20">
-                          <CheckCircle2 size={11} />
-                          Publicado
-                        </span>
-                      )}
+                      {(() => {
+                        const { nome, selo, Icone } = SITUACOES[situacaoDe(post)];
+                        return (
+                          <span className={`px-2.5 py-1 rounded-full text-[10px] font-bold flex items-center gap-1 shadow-md ${selo}`}>
+                            <Icone size={11} />
+                            {nome}
+                          </span>
+                        );
+                      })()}
                       <span className="px-2 py-1 rounded-full text-[10px] font-bold bg-black/60 text-white backdrop-blur-md">
                         REELS
                       </span>
@@ -1065,10 +1126,10 @@ export const SocialStudio: React.FC = () => {
                           )}
                         </span>
                       </div>
-                      {post.status === 'published' && post.views_count && (
-                        <div className="flex items-center gap-1 text-[11px] text-zinc-300">
+                      {situacaoDe(post) === 'publicado' && (
+                        <div className="flex items-center gap-1 text-[11px] text-zinc-300" title="Visualizações">
                           <Eye size={12} className="text-zinc-400" />
-                          <span>{post.views_count}</span>
+                          <span>{numero(post.views_count)}</span>
                         </div>
                       )}
                     </div>
@@ -1079,6 +1140,7 @@ export const SocialStudio: React.FC = () => {
                     <p className="text-xs text-zinc-300 line-clamp-3 leading-relaxed">
                       {post.caption || 'Sem legenda'}
                     </p>
+                    {avisoDe(post) && <p className="text-[11px] text-amber-300 leading-relaxed">{avisoDe(post)}</p>}
 
                     <div className="pt-2 border-t border-white/5 flex items-center justify-between gap-2">
                       <button
@@ -1093,11 +1155,11 @@ export const SocialStudio: React.FC = () => {
                         <button
                           onClick={() => handleOpenEdit(post)}
                           className="p-1.5 rounded-lg bg-white/5 text-zinc-400 hover:text-white transition-all"
-                          title="Editar Post"
+                          title={['falhou', 'nao_saiu'].includes(situacaoDe(post)) ? 'Reagendar' : 'Editar Post'}
                         >
                           <Edit3 size={13} />
                         </button>
-                        {post.status === 'scheduled' && (
+                        {podePublicar(post) && (
                           <button
                             onClick={() => handlePublishNow(post.id)}
                             className="p-1.5 rounded-lg bg-lime-500/10 text-lime-400 hover:bg-lime-500 hover:text-black transition-all"
@@ -1485,22 +1547,14 @@ export const SocialStudio: React.FC = () => {
                 <div>
                   <div className="flex items-center gap-2">
                     <h4 className="text-base font-bold text-white">Quark Energia Solar</h4>
-                    <CheckCircle2 size={16} className="text-sky-400" />
                   </div>
                   <span className="text-xs text-zinc-400">
-                    @{mainAccount?.username || 'quarkenergia'}
+                    {mainAccount?.username ? `@${mainAccount.username}` : 'Nenhuma conta conectada'}
                   </span>
                   <div className="flex items-center gap-3 mt-1.5 text-xs text-zinc-400">
-                    <span>
-                      <strong className="text-white">14.8k</strong> seguidores
-                    </span>
+                    <span>Seguidores: {numero(mainAccount?.followers_count)}</span>
                     <span>•</span>
-                    <span>
-                      <strong className="text-white">{mainAccount?.media_count || 168}</strong>{' '}
-                      publicações
-                    </span>
-                    <span>•</span>
-                    <span className="text-lime-400 font-semibold">Conta Business Verificada</span>
+                    <span>Publicações: {numero(mainAccount?.media_count)}</span>
                   </div>
                 </div>
               </div>
@@ -1532,7 +1586,7 @@ export const SocialStudio: React.FC = () => {
                 <span>Como funciona a conexão sem fricção (Cut.Pro Architecture)</span>
               </div>
               <p className="text-zinc-300 leading-relaxed">
-                Ao clicar em <strong>Conectar Instagram</strong>, nossa API gera o diálogo seguro da Meta Graph API com os escopos oficiais de publicação de Reels (<code className="text-lime-300">instagram_content_publish</code> e <code className="text-lime-300">instagram_basic</code>). O token de longa duração de 60 dias é renovado automaticamente em segundo plano pelo servidor Quark.
+                Ao clicar em <strong>Conectar Instagram</strong>, nossa API gera o diálogo seguro da Meta Graph API com os escopos oficiais de publicação de Reels (<code className="text-lime-300">instagram_content_publish</code> e <code className="text-lime-300">instagram_basic</code>).
               </p>
             </div>
           </div>
@@ -1602,7 +1656,7 @@ export const SocialStudio: React.FC = () => {
                     <Heart size={22} className="text-white hover:text-rose-500 transition-colors" />
                   </button>
                   <span className="text-[11px] font-semibold">
-                    {selectedPreviewPost.likes_count || '1.8k'}
+                    {numero(selectedPreviewPost.likes_count)}
                   </span>
                 </div>
 
@@ -1610,7 +1664,7 @@ export const SocialStudio: React.FC = () => {
                   <button className="w-10 h-10 rounded-full bg-black/30 flex items-center justify-center backdrop-blur-sm active:scale-90 transition-transform">
                     <MessageCircle size={22} />
                   </button>
-                  <span className="text-[11px] font-semibold">142</span>
+                  <span className="text-[11px] font-semibold">{SEM_DADOS}</span>
                 </div>
 
                 <div className="flex flex-col items-center gap-1">
@@ -1628,13 +1682,12 @@ export const SocialStudio: React.FC = () => {
               <div className="relative z-20 p-5 space-y-3 text-white">
                 <div className="flex items-center gap-2.5">
                   <img
-                    src="https://images.unsplash.com/photo-1509391365360-2e959784a276?w=200"
+                    src={mainAccount?.avatar_url || 'https://images.unsplash.com/photo-1509391365360-2e959784a276?w=200'}
                     alt="avatar"
                     className="w-9 h-9 rounded-full border border-lime-400 object-cover"
                   />
                   <div className="flex items-center gap-1">
-                    <span className="text-xs font-bold">quarkenergia</span>
-                    <CheckCircle2 size={13} className="text-sky-400" />
+                    <span className="text-xs font-bold">{mainAccount?.username || 'quarkenergia'}</span>
                   </div>
                   <button className="px-3 py-1 rounded-full text-[11px] font-bold border border-white/60 bg-transparent hover:bg-white/10">
                     Seguir
@@ -1650,7 +1703,12 @@ export const SocialStudio: React.FC = () => {
                   <span>Quark Energia • Áudio Original</span>
                 </div>
 
-                {selectedPreviewPost.status === 'scheduled' && (
+                <p className="text-[11px] font-bold text-zinc-200">
+                  {SITUACOES[situacaoDe(selectedPreviewPost)].nome}
+                  {avisoDe(selectedPreviewPost) && <span className="block font-normal text-amber-300">{avisoDe(selectedPreviewPost)}</span>}
+                </p>
+
+                {podePublicar(selectedPreviewPost) && (
                   <button
                     onClick={() => handlePublishNow(selectedPreviewPost.id)}
                     className="w-full mt-2 py-2.5 rounded-xl text-xs font-bold bg-lime-500 hover:bg-lime-400 text-black flex items-center justify-center gap-2 shadow-lg shadow-lime-500/30"
