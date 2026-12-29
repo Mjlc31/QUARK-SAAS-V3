@@ -166,6 +166,7 @@ export const socialService = {
     stagger_config: StaggerConfig;
     account_id?: string;
     caption?: string;
+    platforms?: Array<'instagram'>;
   }): Promise<{ count: number; posts: SocialPost[] }> {
     return pedir('/posts', 'Falha ao agendar em massa', enviar('POST', params));
   },
