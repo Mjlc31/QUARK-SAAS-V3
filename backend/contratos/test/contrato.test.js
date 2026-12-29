@@ -10,6 +10,7 @@ const { paragrafos } = require('../lib/texto');
 const raiz = path.join(__dirname, '..');
 const exemplo = () => JSON.parse(fs.readFileSync(path.join(raiz, 'exemplos/cliente-exemplo.json'), 'utf8'));
 const empresa = () => JSON.parse(fs.readFileSync(path.join(raiz, 'exemplos/empresa-financiamento.json'), 'utf8'));
+process.env.CONTRATO_REP_CPF = '111.444.777-35'; // inventado
 
 test('CPF e CNPJ', () => {
   assert.ok(cpfValido('11144477735'));
@@ -141,4 +142,14 @@ test('regressão: formatação do original preservada (estilos, cabeçalho, roda
   const extra = a.findIndex((p, i) => p !== b[i]); // o parágrafo do "local, data" inserido
   assert.deepEqual(a.filter((_, i) => i !== extra), b);
   assert.deepEqual(sect(g), sect(r));
+});
+
+test('sem o CPF do representante no servidor não sai contrato', () => {
+  const antes = process.env.CONTRATO_REP_CPF;
+  delete process.env.CONTRATO_REP_CPF;
+  try {
+    assert.throws(() => montarCampos(exemplo()), (e) => e instanceof ErroValidacao && /CONTRATO_REP_CPF/.test(e.message));
+  } finally {
+    process.env.CONTRATO_REP_CPF = antes;
+  }
 });
