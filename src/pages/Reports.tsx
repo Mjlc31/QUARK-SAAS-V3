@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { Download } from 'lucide-react';
 import { supabase } from '../lib/supabaseClient';
+import { todayIso } from '../lib/dates';
 import { readRows } from '../lib/db';
 import { buildReport, type Period, type Report, type ReportOpp, type ReportProfile, type ReportTx } from '../lib/reports';
 import { Segmented } from '../components/ui';
@@ -64,7 +65,7 @@ function exportCsv(report: Report, periodLabel: string) {
   const url = URL.createObjectURL(new Blob(['\uFEFF' + rows.map((r) => r.map(cell).join(';')).join('\n')], { type: 'text/csv;charset=utf-8;' }));
   const link = document.createElement('a');
   link.href = url;
-  link.download = `relatorio-quark-${new Date().toLocaleDateString('en-CA')}.csv`;
+  link.download = `relatorio-quark-${todayIso()}.csv`;
   link.click();
   URL.revokeObjectURL(url);
 }

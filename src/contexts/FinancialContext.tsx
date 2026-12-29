@@ -3,6 +3,7 @@ import { supabase } from '../lib/supabaseClient';
 import { FINANCIAL_CONSTANTS } from '../lib/constants';
 import { Lead } from '../types';
 import { useAuth } from './AuthContext';
+import { todayIso } from '../lib/dates';
 
 export interface ProposalDataPayload {
   data?: {
@@ -30,7 +31,7 @@ export const FinancialProvider: React.FC<{ children: ReactNode }> = ({ children 
     if (!user) return;
 
     try {
-      const hoje = new Date().toISOString().split('T')[0];
+      const hoje = todayIso();
       const payloads = [];
 
       const valorTotal = proposalData?.data?.finalPrice || lead.value || 0;

@@ -26,6 +26,7 @@ import { brl, fmtNum } from "../lib/pricing";
 import { type ProposalView } from "../lib/proposal-tracking";
 import { LEAD_SOURCES, SERVICES, servicesOf, type ServiceId } from "../lib/services";
 import { ROOF_TYPES } from "../lib/constants";
+import { copyLinkError } from "../lib/proposal-rules";
 import { MACEIO_TARIFF } from "../lib/defaults";
 import { ViewsTimeline } from "./ProposalViews";
 import { ServiceBadges } from "./crm/ServiceBadges";
@@ -345,7 +346,11 @@ export const OpportunityDetailsPanel: React.FC<Props> = ({ opportunity: o, stage
                       </div>
                       <div className="flex gap-1.5">
                         <button
-                          onClick={() => navigator.clipboard.writeText(url).then(() => toast.success("Link copiado"))}
+                          onClick={() => {
+                            const blocked = copyLinkError(p);
+                            if (blocked) return toast.error(blocked);
+                            navigator.clipboard.writeText(url).then(() => toast.success("Link copiado"));
+                          }}
                           className="grid h-11 w-11 place-items-center rounded-lg bg-white/5 sm:h-8 sm:w-8 text-zinc-300 hover:text-white"
                           title="Copiar link do cliente"
                           aria-label="Copiar link"
@@ -358,7 +363,7 @@ export const OpportunityDetailsPanel: React.FC<Props> = ({ opportunity: o, stage
                       </div>
                     </div>
                     {p.status === "rascunho" ? (
-                      <p className="rounded-xl bg-white/[0.03] px-4 py-3 text-[13px] text-zinc-400 ring-1 ring-white/5">Rascunho — envie o link para começar a acompanhar as visualizações.</p>
+                      <p className="rounded-xl bg-white/[0.03] px-4 py-3 text-[13px] text-zinc-400 ring-1 ring-white/5">Rascunho — envie pelo orçamento para começar a acompanhar as visualizações.</p>
                     ) : (
                       <ViewsTimeline views={pv} compact />
                     )}

@@ -26,6 +26,7 @@ import proposalsRouter from './routes/proposals.js';
 import contratosRouter from './routes/contratos.js';
 import socialRouter, { initSocialCronWorker } from './routes/social.js';
 import { checkSupabaseHealth, supabase } from './services/supabase.js';
+import { publicProposalHandler } from './routes/publicProposal.js';
 import { requireTeam, requireUser, socketRequireTeam, requireWebhookSecret } from './middleware/auth.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -709,48 +710,7 @@ app.get('/api/img', async (req, res) => {
 });
 
 // ─── API DE PROPOSTAS PÚBLICAS ──────────────────────────────────────────────
-app.post('/api/public/proposal/:token', async (req, res) => {
-  try {
-    const { token } = req.params;
-    const { action, name, kind, detail, value, device } = req.body;
-    
-    const sb = supabase;
-
-    if (action === 'event') {
-      if (!['open', 'section', 'time', 'click'].includes(String(kind))) {
-        return res.status(400).json({ error: 'invalid kind' });
-      }
-      const { error } = await sb.rpc('track_proposal_event', {
-        p_token: token,
-        p_kind: kind,
-        p_detail: String(detail || '').slice(0, 60),
-        p_value: Math.round(Number(value) || 0),
-        p_device: String(device || '').slice(0, 20),
-      });
-      if (error) throw error;
-      return res.json({ ok: true });
-    }
-
-    if (action === 'view') {
-      const { error } = await sb.rpc('track_proposal_view', { p_token: token });
-      if (error) throw error;
-      return res.json({ ok: true });
-    }
-    
-    if (action === 'accept') {
-      const { data, error } = await sb.rpc("accept_public_proposal", { p_token: token, p_name: name || "Cliente" });
-      if (error) throw error;
-      return res.json({ ok: true });
-    }
-    
-    res.status(400).json({ error: 'Ação inválida' });
-  } catch (e) {
-    console.error('[API Proposal Error]:', e);
-    res.status(500).json({ error: 'Erro no servidor' });
-  }
-});
-
-
+app.post('/api/public/proposal/:token', publicProposalHandler(supabase));
 
 
 // Middleware Global de Erro (retorna JSON estruturado em erros de CORS/JSON/Payload)

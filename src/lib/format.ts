@@ -1,4 +1,5 @@
-export { brl, fmtNum, pct } from "./pricing";
+export { brl, fmtNum, pct } from "./pricing.ts";
+import { addDaysIso, maceioDay } from "./dates.ts";
 
 export function parseNumber(v: string): number {
   if (!v) return 0;
@@ -60,6 +61,7 @@ export function formatDateTime(iso: string | null | undefined) {
 export function toLocalInput(iso: string | null | undefined) {
   if (!iso) return "";
   const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
   const off = d.getTimezoneOffset();
   return new Date(d.getTime() - off * 60000).toISOString().slice(0, 16);
 }
@@ -70,20 +72,20 @@ export function fromLocalInput(v: string) {
 
 export function addDays(days: number) {
   const n = Number.isFinite(Number(days)) ? Number(days) : 10;
-  const d = new Date();
-  d.setDate(d.getDate() + n);
-  return d.toISOString().slice(0, 10);
+  return addDaysIso(n);
 }
 
-/** Verifica se uma data 'YYYY-MM-DD' já passou em relação ao dia local atual (válida até 23:59:59). */
+/** Verifica se uma data 'YYYY-MM-DD' já passou em relação ao dia de Maceió (válida até 23:59:59). */
 export function isDateExpired(iso: string | null | undefined, now = new Date()): boolean {
   if (!iso) return false;
   const datePart = iso.slice(0, 10);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(datePart)) return false;
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, "0");
-  const d = String(now.getDate()).padStart(2, "0");
-  return datePart < `${y}-${m}-${d}`;
+  return datePart < maceioDay(now);
+}
+
+/** Verifica se uma data 'YYYY-MM-DD' é hoje em Maceió. */
+export function isDueToday(iso: string | null | undefined, now = new Date()): boolean {
+  return !!iso && iso.slice(0, 10) === maceioDay(now);
 }
 
 /**

@@ -1,4 +1,5 @@
 import { Clock, Eye, EyeOff, Monitor, Smartphone, Tablet, X } from "lucide-react";
+import { acimaDaBarra } from "@/lib/above-bar";
 import { useEffect, useRef, useState } from "react";
 import { cx } from "@/components/ui";
 import { formatDateTime, relativeTime } from "@/lib/format";
@@ -111,6 +112,7 @@ export function ViewsPill({ proposalId, views: given, align = "right" }: { propo
       </button>
       {open && (
         <div
+          ref={acimaDaBarra}
           onClick={(e) => e.stopPropagation()}
           className={cx(
             "animate-fade-up absolute top-full z-30 mt-2 w-[min(92vw,380px)] rounded-2xl bg-zinc-900/95 p-4 shadow-2xl shadow-black/50 ring-1 ring-white/10 backdrop-blur-xl",

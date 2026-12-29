@@ -1,12 +1,12 @@
 import { useState } from 'react';
 import { CalendarClock, CalendarPlus, MessageCircle } from 'lucide-react';
 import { useUpcomingMaintenance } from '../../hooks/useMaintenance';
+import { addDaysIso, todayIso } from '../../lib/dates';
 import { formatDateOnlyBR, whatsappUrl } from '../../lib/format';
 import type { MaintenanceService } from '../../types';
 
 const WINDOW_DAYS = 90;
 const SHOWN = 6;
-const isoDay = (offset: number, from = Date.now()) => new Date(from + offset * 86_400_000).toLocaleDateString('en-CA');
 
 export interface UpcomingClient {
   client_id: string | null;
@@ -16,7 +16,7 @@ export interface UpcomingClient {
 
 /** Já existe serviço aberto para o cliente, ou um concluído que cobre esta previsão. */
 function isCovered(clientId: string | null, due: string, services: MaintenanceService[]) {
-  const from = isoDay(-WINDOW_DAYS, new Date(`${due}T12:00:00`).getTime());
+  const from = addDaysIso(-WINDOW_DAYS, due);
   return services.some(
     (s) =>
       !!clientId &&
@@ -28,8 +28,8 @@ function isCovered(clientId: string | null, due: string, services: MaintenanceSe
 
 export function UpcomingMaintenance({ services, onSchedule }: { services: MaintenanceService[]; onSchedule: (c: UpcomingClient) => void }) {
   const [all, setAll] = useState(false);
-  const { data = [], isError } = useUpcomingMaintenance(isoDay(WINDOW_DAYS));
-  const today = isoDay(0);
+  const { data = [], isError } = useUpcomingMaintenance(addDaysIso(WINDOW_DAYS));
+  const today = todayIso();
   const list = data.filter((c) => !isCovered(c.client_id, c.next_maintenance_date!, services));
 
   if (isError) return <p role="alert" className="text-sm text-red-300">Não foi possível carregar as manutenções previstas.</p>;

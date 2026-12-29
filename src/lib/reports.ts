@@ -1,3 +1,5 @@
+import { addMonthsIso, maceioDay, recordDay } from "./dates.ts";
+
 /**
  * Contas de Relatórios & BI. Função pura: quem não tem dado devolve `null`, nunca um valor de reserva.
  * Receita vem só dos lançamentos do Financeiro. O valor dos negócios ganhos não é somado a ela:
@@ -28,15 +30,13 @@ export interface ReportProfile {
 
 const OPEN = ["Lead", "Qualificado", "Proposta"];
 const MONTHS = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
-const monthKey = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
-const dayKey = (iso: string) => (iso.length > 10 ? new Date(iso).toLocaleDateString("en-CA") : iso);
 const sum = (list: ReportTx[]) => list.reduce((total, t) => total + (Number(t.amount) || 0), 0);
 const ratio = (a: number, b: number) => (b > 0 ? a / b : null);
 
 export function periodStart(period: Period, now: Date): string {
   if (period === "tudo") return "";
-  if (period === "ano") return `${now.getFullYear()}-01-01`;
-  return `${monthKey(new Date(now.getFullYear(), now.getMonth() - 11, 1))}-01`;
+  const today = maceioDay(now);
+  return period === "ano" ? `${today.slice(0, 4)}-01-01` : addMonthsIso(-11, `${today.slice(0, 7)}-01`);
 }
 
 export function buildReport(
@@ -45,7 +45,7 @@ export function buildReport(
   now = new Date(),
 ) {
   const start = periodStart(period, now);
-  const today = now.toLocaleDateString("en-CA");
+  const today = maceioDay(now);
   // Lançamento com data futura ainda não aconteceu.
   const txs = transactions.filter((t) => t.date >= start && t.date <= today);
   const of = (type: string, list = txs) => list.filter((t) => t.type === type);
@@ -62,13 +62,13 @@ export function buildReport(
     const known = firstReceipt.get(t.opportunity_id);
     if (!known || t.date < known) firstReceipt.set(t.opportunity_id, t.date);
   }
-  const saleDate = (o: ReportOpp) => firstReceipt.get(o.id) ?? dayKey(o.updated_at ?? o.created_at);
+  const saleDate = (o: ReportOpp) => firstReceipt.get(o.id) ?? recordDay(o.updated_at ?? o.created_at);
 
   const won = opportunities.filter((o) => o.status === "Ganho" && saleDate(o) >= start);
   const priced = won.filter((o) => Number(o.amount) > 0);
   const wonValue = priced.reduce((total, o) => total + Number(o.amount), 0);
 
-  const created = opportunities.filter((o) => dayKey(o.created_at) >= start);
+  const created = opportunities.filter((o) => recordDay(o.created_at) >= start);
   const createdWon = created.filter((o) => o.status === "Ganho").length;
   const qualified = created.filter((o) => ["Qualificado", "Proposta", "Ganho"].includes(o.status)).length;
 
@@ -80,12 +80,12 @@ export function buildReport(
     buckets.push({ key, label, receita, custo, despesa, resultado: receita - custo - despesa });
   };
   if (period === "tudo") {
-    const first = txs.reduce((min, t) => Math.min(min, Number(t.date.slice(0, 4))), now.getFullYear());
-    for (let year = first; year <= now.getFullYear(); year++) addBucket(String(year), String(year));
+    const thisYear = Number(today.slice(0, 4));
+    const first = txs.reduce((min, t) => Math.min(min, Number(t.date.slice(0, 4))), thisYear);
+    for (let year = first; year <= thisYear; year++) addBucket(String(year), String(year));
   } else {
-    const [y, m] = start.split("-").map(Number);
-    for (let d = new Date(y, m - 1, 1); d <= now; d = new Date(d.getFullYear(), d.getMonth() + 1, 1))
-      addBucket(monthKey(d), `${MONTHS[d.getMonth()]}/${String(d.getFullYear()).slice(2)}`);
+    for (let day = start; day <= today; day = addMonthsIso(1, day))
+      addBucket(day.slice(0, 7), `${MONTHS[Number(day.slice(5, 7)) - 1]}/${day.slice(2, 4)}`);
   }
 
   const count = new Map<string, number>();

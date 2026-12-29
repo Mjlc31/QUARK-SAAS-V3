@@ -7,6 +7,7 @@ import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "react-hot-toast";
 import { Badge, Button, Card, Empty, Input, PageHeader, Segmented, Skeleton, cx } from "@/components/ui";
 import { PRODUCTS, PROPOSAL_STATUS, productOf } from "@/lib/constants";
+import { SOLAR_SEND_ERROR, canSendProposal } from "@/lib/proposal-rules";
 import { proposalSummary } from "@/lib/proposal-summary";
 import { formatDate, formatDateTime, whatsappUrl } from "@/lib/format";
 import { LoadError } from "@/components/LoadError";
@@ -15,6 +16,7 @@ import { brl, fmtNum } from "@/lib/pricing";
 import { downloadCsv, today } from "@/lib/csv";
 import { Mantra } from "@/components/app/mantra";
 import { supabase, filterRealProposals } from "@/lib/supabase/client";
+import { acimaDaBarra } from "@/lib/above-bar";
 import { ViewsPill } from "@/components/ProposalViews";
 import { ViewStatus } from "@/components/proposal/ViewStatus";
 import { fetchProposalViews, type ProposalView } from "@/lib/proposal-tracking";
@@ -462,7 +464,7 @@ function ProposalRow({ p, idx, onDuplicate, onDelete }: { p: Proposal; idx: numb
         <p className="tnum font-display text-base font-bold tracking-tight">{brl(p.final_price)}</p>
         <p>{profit}</p>
       </div>
-      {p.public_token && p.status !== "rascunho" && p.lead?.phone && (
+      {p.public_token && p.status !== "rascunho" && p.lead?.phone && canSendProposal(p) && (
         <a
           href={whatsappUrl(p.lead.phone, `Olá, ${clientName.split(" ")[0]}! Aqui é da Quark Energia ☀️ Esta é a sua proposta: ${window.location.origin}/p/${p.public_token}`)}
           target="_blank"
@@ -490,8 +492,9 @@ function RowMenu({ p, onDuplicate, onDelete }: { p: Proposal; onDuplicate: () =>
       {open && (
         <>
           <div className="fixed inset-0 z-10" onClick={() => setOpen(false)} />
-          <div className="animate-fade-scale absolute top-full right-0 z-20 mt-1 w-48 rounded-xl bg-zinc-900 p-1 shadow-2xl shadow-black/40 ring-1 ring-white/10">
-            {p.public_token && (
+          <div ref={acimaDaBarra} className="animate-fade-scale absolute top-full right-0 z-20 mt-1 w-48 rounded-xl bg-zinc-900 p-1 shadow-2xl shadow-black/40 ring-1 ring-white/10">
+            {p.public_token && !canSendProposal(p) && <p className="px-3 py-2 text-xs text-amber-400">{SOLAR_SEND_ERROR}</p>}
+            {p.public_token && canSendProposal(p) && (
               <a
                 href={`/p/${p.public_token}`}
                 target="_blank"
@@ -502,7 +505,12 @@ function RowMenu({ p, onDuplicate, onDelete }: { p: Proposal; onDuplicate: () =>
                 <ArrowUpRight className="h-4 w-4" /> Ver proposta
               </a>
             )}
-            {p.public_token && (
+            {p.public_token && canSendProposal(p) && p.status === "rascunho" && (
+              <Link to={`/propostas/${p.id}`} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm text-zinc-200 transition-colors hover:bg-zinc-800 hover:text-white">
+                <Copy className="h-4 w-4 text-zinc-400" /> Abrir para enviar
+              </Link>
+            )}
+            {p.public_token && canSendProposal(p) && p.status !== "rascunho" && (
               <button
                 onClick={async () => {
                   setOpen(false);

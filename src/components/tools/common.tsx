@@ -7,6 +7,7 @@ import type { CompanySettings } from "@/lib/defaults";
 import { formatDateTime, formatPhone } from "@/lib/format";
 import { supabase } from "@/lib/supabaseClient";
 import { OnlineSignModal } from "../docs/online-sign-modal";
+import { todayIso } from "../../lib/dates";
 
 export type ToolKind = "procuracao" | "aluguel" | "recibo" | "nota_servico";
 
@@ -516,8 +517,8 @@ export function Signature({ name, role, doc }: { name?: string; role: string; do
 }
 
 export function todayLong(iso?: string) {
-  const d = iso ? new Date(`${iso}T12:00:00`) : new Date();
+  const d = new Date(`${iso || todayIso()}T12:00:00`);
   return d.toLocaleDateString("pt-BR", { day: "numeric", month: "long", year: "numeric" });
 }
 
-export const todayIso = () => new Date().toISOString().slice(0, 10);
+export { todayIso };

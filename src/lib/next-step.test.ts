@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { inQueue, isLate, suggestNextStep } from "./next-step.ts";
 
-const now = new Date(2026, 11, 31, 22, 0);
+const now = new Date("2026-12-31T22:00:00-03:00");
 const deal = (extra = {}) => ({ status: "Lead", next_action_date: null, next_action_text: null, updated_at: "2026-12-30T12:00:00Z", ...extra });
 
 test("sugere o passo da cadência no dia seguinte, virando o ano", () => {

@@ -1,6 +1,9 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { supabase } from "@/lib/supabaseClient";
 import { cx } from "@/components/ui";
+import { whatsappUrl } from "@/lib/format";
+import { maskPhone, phoneValid } from "@/lib/phone";
+import { getConsent } from "@/lib/consent";
 
 export interface PublicCompanyInfo {
   company_name?: string | null;
@@ -46,23 +49,84 @@ export interface LeadPayload {
   website?: string;
 }
 
+/** Resultado do envio: "repetido" = o banco já tinha o mesmo contato, então nome e dados novos não são gravados. */
+export type SendOutcome = "ok" | "repetido" | false;
+export const leadOutcome = (data: unknown): SendOutcome => ((data as { duplicate?: boolean } | null)?.duplicate ? "repetido" : "ok");
+
 /**
  * Envia o lead direto para o CRM (`create_crm_lead`). Se o banco ainda não tiver a
  * migração nova, cai para a função antiga (`create_public_lead`) para nunca perder o contato.
  */
-export async function submitPublicLead(p: LeadPayload): Promise<boolean> {
+export async function submitPublicLead(p: LeadPayload): Promise<SendOutcome> {
   const payload = { ...p, segment: p.services[0] ?? "solar", avg_bill: p.avg_bill ?? "", consumption_kwh: p.consumption_kwh ?? "" };
   const res = await supabase.rpc("create_crm_lead", { p: payload });
-  if (!res.error) return true;
+  if (!res.error) return leadOutcome(res.data);
   const legacy = await supabase.rpc("create_public_lead", {
     p: { ...payload, segment: ["solar", "save", "eletroposto", "manutencao", "gestao"].includes(payload.segment) ? payload.segment : "solar", notes: [p.summary, p.notes].filter(Boolean).join(" · ") },
   });
-  return !legacy.error;
+  return !legacy.error && leadOutcome(legacy.data);
+}
+
+/** Tempo sem resposta até a tela sair de "Enviando…". */
+export const SEND_WAIT_MS = 15_000;
+export const LOST_EDIT = "Seu pedido anterior chegou, mas a correção não foi enviada. Mande a correção pelo WhatsApp.";
+export const SLOW_SEND = "Ainda não tivemos resposta, e o pedido pode já ter chegado. Tente de novo em instantes ou chame no WhatsApp.";
+
+/**
+ * Envio dos formulários públicos. O pedido em andamento não é cancelado nem repetido: "tentar de novo"
+ * volta a esperar por ele, e se a resposta chegar depois do aviso a tela segue normalmente.
+ * `dados` é o que está preenchido agora: se mudou e a mudança não foi gravada, a tela não confirma.
+ */
+export function useSafeSend(dados: string) {
+  const [sending, setSending] = useState(false);
+  const [problem, setProblem] = useState<"" | "falhou" | "sem-resposta" | "correcao">("");
+  const pending = useRef(false);
+  const timer = useRef(0);
+  const atual = useRef(dados);
+  atual.current = dados;
+  // o que pode já estar no banco de uma tentativa que não terminou em confirmação
+  const anterior = useRef<string | null>(null);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+
+  function send(request: () => Promise<SendOutcome>, onOk: () => void) {
+    setProblem("");
+    setSending(true);
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => {
+      setSending(false);
+      setProblem("sem-resposta");
+    }, SEND_WAIT_MS);
+    if (pending.current) return;
+    pending.current = true;
+    const enviado = atual.current;
+    request()
+      .catch((): SendOutcome => false)
+      .then((r) => {
+        pending.current = false;
+        window.clearTimeout(timer.current);
+        setSending(false);
+        if (!r) {
+          anterior.current ??= enviado;
+          return setProblem("falhou");
+        }
+        const naoGravada = atual.current !== enviado || (r === "repetido" && anterior.current !== null && anterior.current !== enviado);
+        if (naoGravada) {
+          // "repetido" não gravou nada: guarda também, senão o próximo toque passaria como confirmado
+          anterior.current = r === "ok" ? enviado : (anterior.current ?? enviado);
+          return setProblem("correcao");
+        }
+        setProblem("");
+        onOk();
+      });
+  }
+
+  return { sending, problem, send, reset: () => setProblem("") };
 }
 
 /** Marca a conversão no Pixel da Meta e no Google Analytics, se configurados. */
 export function trackConversion(service: string) {
   const w = window as unknown as { fbq?: (...a: unknown[]) => void; gtag?: (...a: unknown[]) => void };
+  if (getConsent() !== "accepted") return;
   try {
     w.fbq?.("track", "Lead", { content_category: service });
     w.gtag?.("event", "generate_lead", { lead_type: service });
@@ -71,15 +135,7 @@ export function trackConversion(service: string) {
   }
 }
 
-export function maskPhone(v: string) {
-  const d = v.replace(/\D/g, "").slice(0, 11);
-  if (d.length <= 2) return d ? `(${d}` : "";
-  if (d.length <= 7) return `(${d.slice(0, 2)}) ${d.slice(2)}`;
-  if (d.length <= 10) return `(${d.slice(0, 2)}) ${d.slice(2, 6)}-${d.slice(6)}`;
-  return `(${d.slice(0, 2)}) ${d.slice(2, 7)}-${d.slice(7)}`;
-}
-
-export const phoneValid = (v: string) => v.replace(/\D/g, "").length >= 10;
+export { maskPhone, phoneValid };
 
 /** Fundo premium das páginas públicas: noite profunda com brilhos da marca. */
 export function PublicBackdrop() {
@@ -130,5 +186,24 @@ export function PublicInput({ label, error, ...rest }: React.InputHTMLAttributes
       />
       {error && <span className="mt-1 block text-xs text-rose-300">{error}</span>}
     </label>
+  );
+}
+
+/** Aviso de envio que falhou, com o WhatsApp da empresa como outro caminho. O formulário continua preenchido. */
+export function SendError({ children, whatsapp, message }: { children: ReactNode; whatsapp?: string | null; message: string }) {
+  const box = useRef<HTMLDivElement>(null);
+  // o aviso pode nascer atrás da barra fixa de baixo: traz para o meio da tela
+  useEffect(() => {
+    box.current?.scrollIntoView({ block: "center", behavior: "smooth" });
+  }, [children]);
+  return (
+    <div ref={box} role="alert" className="mt-4 rounded-2xl bg-rose-500/10 px-4 py-3 text-sm text-rose-200 ring-1 ring-rose-500/30">
+      <p>{children}</p>
+      {whatsapp && (
+        <a href={whatsappUrl(whatsapp, message)} target="_blank" rel="noreferrer" className="mt-3 flex min-h-12 items-center justify-center rounded-xl bg-[#25D366] font-semibold text-[#062b14]">
+          Falar no WhatsApp
+        </a>
+      )}
+    </div>
   );
 }

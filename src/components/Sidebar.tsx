@@ -46,7 +46,7 @@ const BottomNav: React.FC = () => {
   ];
 
   return (
-    <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-40 glass-panel border-t border-white/10" style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
+    <nav data-bottom-nav className="lg:hidden fixed bottom-0 left-0 right-0 z-40 glass-panel border-t border-white/10" style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
       <div className="flex items-center justify-around h-16">
         {items.map(item => {
           const isActive = path === item.id || (item.id !== '/' && path.startsWith(item.id));

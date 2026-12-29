@@ -1,4 +1,5 @@
 import { GoogleGenerativeAI } from '@google/generative-ai';
+import { TZ, todayIso } from '../dates.js';
 
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY || process.env.VITE_GOOGLE_AI_KEY;
 
@@ -86,13 +87,13 @@ Retorne exclusivamente o JSON puro.`;
       document_cpf_cnpj: parsed.document_cpf_cnpj || '',
       utility_company: parsed.utility_company || 'Distribuidora de Energia',
       installation_code: parsed.installation_code || '',
-      reference_month: parsed.reference_month || new Date().toLocaleDateString('pt-BR', { month: '2-digit', year: 'numeric' }),
+      reference_month: parsed.reference_month || new Date().toLocaleDateString('pt-BR', { month: '2-digit', year: 'numeric', timeZone: TZ }),
       consumption_kwh: Number(parsed.consumption_kwh) || 0,
       injected_energy_kwh: Number(parsed.injected_energy_kwh) || 0,
       tariff_rate: Number(parsed.tariff_rate) || 0.95,
       amount_brl: Number(parsed.amount_brl) || 0,
       solar_savings_brl: Number(parsed.solar_savings_brl) || 0,
-      due_date: parsed.due_date || new Date().toISOString().split('T')[0],
+      due_date: parsed.due_date || todayIso(),
       is_fallback: false,
     };
   } catch (error) {
@@ -109,7 +110,7 @@ Retorne exclusivamente o JSON puro.`;
       tariff_rate: 0.95,
       amount_brl: 52.30,
       solar_savings_brl: 380.00,
-      due_date: new Date().toISOString().split('T')[0],
+      due_date: todayIso(),
       is_fallback: true,
       error_note: error.message,
     };

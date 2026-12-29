@@ -77,7 +77,7 @@ function enderecoTexto(e) {
 }
 
 function dataExtenso(iso) {
-  const d = iso ? new Date(iso + 'T12:00:00') : new Date();
+  const d = new Date((iso || new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Maceio' })) + 'T12:00:00');
   return `${d.getDate()} de ${MESES[d.getMonth()]} de ${d.getFullYear()}`;
 }
 

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { formatDateOnlyBR } from '../lib/format';
+import { todayIso } from '../lib/dates';
 import { 
   Wrench, 
   Search, 
@@ -61,11 +62,10 @@ const EMPTY_FORM = {
   notes: '',
 };
 const sameName = (a: string, b: string) => a.toLowerCase().trim() === b.toLowerCase().trim();
-const today = () => new Date().toLocaleDateString('en-CA');
 
 const Maintenance: React.FC = () => {
   const { data: services = [], isLoading, isError, refetch } = useMaintenance();
-  const stats = monthStats(services, today().slice(0, 7));
+  const stats = monthStats(services, todayIso().slice(0, 7));
   const createService = useCreateMaintenance();
   const updateService = useUpdateMaintenance();
   const deleteService = useDeleteMaintenance();
@@ -137,7 +137,7 @@ const Maintenance: React.FC = () => {
 
   const handleComplete = async (service: MaintenanceService) => {
     try {
-      await updateService.mutateAsync({ id: service.id, status: 'concluido', completed_date: today() });
+      await updateService.mutateAsync({ id: service.id, status: 'concluido', completed_date: todayIso() });
       toast.success('Ordem de serviço concluída!');
     } catch {
       toast.error('A ordem de serviço não foi concluída. Tente de novo.');

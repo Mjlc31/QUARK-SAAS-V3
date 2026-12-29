@@ -53,6 +53,7 @@ import {
   type ProposalInputs,
 } from "@/lib/pricing";
 import { clearProposalDraft, duplicateProposal, loadProposalDraft, persistProposal, saveProposalDraft, syncOpportunityAmount, syncSavedProposalCaches } from "@/lib/proposal-actions";
+import { SOLAR_SEND_ERROR, canSendProposal } from "@/lib/proposal-rules";
 import { supabase } from "@/lib/supabase/client";
 import type { Proposal } from "@/lib/types";
 import { BillPreview, Checkout, StepNav } from "./checkout";
@@ -112,6 +113,15 @@ export function ProposalEditor({ proposal, initialLeadId }: { proposal?: Proposa
       id: "equatorial-tri-required",
     });
     document.getElementById("sec-conta")?.scrollIntoView({ behavior: "smooth", block: "center" });
+    return false;
+  }
+  // Preço e potência vêm sempre de calcPricing(inputs), nunca do que está gravado.
+  function ensureValuesValidForSend(): boolean {
+    if (!inputs) return false;
+    const p = calcPricing(inputs);
+    if (p.valid && canSendProposal({ inputs, final_price: p.finalPrice, power_kwp: p.powerKwp })) return true;
+    toast.error(SOLAR_SEND_ERROR, { id: "proposal-values-required" });
+    document.getElementById("sec-kit")?.scrollIntoView({ behavior: "smooth", block: "center" });
     return false;
   }
   const pendingSaveOptsRef = useRef<{ silent?: boolean; extra?: Partial<Proposal> } | null>(null);
@@ -245,15 +255,14 @@ export function ProposalEditor({ proposal, initialLeadId }: { proposal?: Proposa
   
 
   async function exportPdf() {
-    if (!ensureEquatorialValidForSend()) return;
+    if (!ensureEquatorialValidForSend() || !ensureValuesValidForSend()) return;
     setExporting(true);
     try {
       const win = window.open("about:blank", "_blank");
       const draft = !current.current || current.current.status === "rascunho";
-      const saved = await save({ silent: true, extra: draft ? { status: "enviada", sent_at: new Date().toISOString(), valid_until: addDays(inputs!.validityDays) } : {} });
+      const saved = await save({ extra: draft ? { status: "enviada", sent_at: new Date().toISOString(), valid_until: addDays(inputs!.validityDays) } : {} });
       if (!saved) {
         win?.close();
-        toast.error("Preencha e selecione o cliente antes de exportar o PDF");
         return;
       }
       const url = `${window.location.origin}/p/${saved.public_token}?print=1`;
@@ -266,6 +275,9 @@ export function ProposalEditor({ proposal, initialLeadId }: { proposal?: Proposa
   async function save(opts: { silent?: boolean; extra?: Partial<Proposal> } = {}): Promise<Proposal | null> {
     if (!inputs || !pricing || !energy) return null;
     if (opts.extra?.status === "enviada" && !ensureEquatorialValidForSend()) return null;
+    // Rascunho pode estar incompleto; proposta que sai (ou já saiu) do rascunho, não.
+    const nextStatus = opts.extra?.status ?? current.current?.status ?? "rascunho";
+    if (nextStatus !== "rascunho" && !ensureValuesValidForSend()) return null;
     if (isSavingRef.current) {
       // Se o usuário clicou manualmente enquanto um autosave rodava, aguarda terminar em vez de ignorar o clique.
       if (!opts.silent && inFlightSaveRef.current) {
@@ -366,6 +378,8 @@ export function ProposalEditor({ proposal, initialLeadId }: { proposal?: Proposa
           final_price: nFinite(pricing.finalPrice),
           valid_until: current.current?.valid_until && current.current.status !== "rascunho" ? current.current.valid_until : addDays(inputs.validityDays),
           updated_at: new Date().toISOString(),
+          // Sem status, o save_proposal do banco grava orçamento novo como "enviada".
+          ...(current.current ? {} : { status: "rascunho" as const }),
           ...opts.extra,
         };
 
@@ -373,7 +387,8 @@ export function ProposalEditor({ proposal, initialLeadId }: { proposal?: Proposa
         const persisted = await persistProposal({ existingId: current.current?.id, row });
         if (!persisted.ok) {
           if (persisted.reason === "auth") {
-            pendingSaveOptsRef.current = opts;
+            // depois do novo login só salva; o envio a pessoa repete, para receber o link
+            pendingSaveOptsRef.current = { ...opts, extra: undefined };
             if (!opts.silent) {
               toast.error(persisted.message, { id: "save-proposal-status" });
               setReauthOpen(true);
@@ -470,84 +485,47 @@ export function ProposalEditor({ proposal, initialLeadId }: { proposal?: Proposa
   }
 
   async function share(kind: "copy" | "whatsapp" | "open") {
-    if (!ensureEquatorialValidForSend()) return;
+    if (!ensureEquatorialValidForSend() || !ensureValuesValidForSend()) return;
     if (shareLockRef.current) return;
     shareLockRef.current = true;
-    setTimeout(() => {
+    // a janela tem de abrir no clique; o endereço entra depois que o banco confirmar
+    const win = kind === "copy" ? null : window.open("about:blank", "_blank");
+    try {
+      const draft = !current.current || current.current.status === "rascunho";
+      const saved = await save({
+        extra: draft ? { status: "enviada", sent_at: new Date().toISOString(), valid_until: addDays(inputs!.validityDays) } : {},
+      });
+      if (!saved) {
+        win?.close();
+        return;
+      }
+      const url = `${window.location.origin}/p/${saved.public_token}`;
+      if (kind === "copy") {
+        const copied = await navigator.clipboard.writeText(url).then(() => true, () => false);
+        if (copied) toast.success("Link da proposta copiado!");
+        else toast(`Copie o link da proposta: ${url}`, { duration: 30000 });
+      } else if (kind === "open") {
+        if (win) win.location.href = url;
+      } else {
+        const first = lead?.name.split(" ")[0] ?? "";
+        const msg = `Olá${first ? `, ${first}` : ""}! ☀️\n\nPreparei sua proposta de energia solar: sistema de ${fmtNum(pricing!.powerKwp, 2)} kWp, com economia estimada de ${brl(energy!.monthlySavings)} por mês.\n\nConfira todos os detalhes aqui:\n${url}`;
+        if (win) win.location.href = whatsappUrl(lead?.phone, msg);
+      }
+      if (!draft) return;
+      reward("envio", saved.id);
+      const sb = supabase();
+      const isUuid = (val?: string | null) => typeof val === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val);
+      const validUserId = isUuid(user?.id) ? (user?.id as string) : "7dacc88f-9ebd-4710-a1be-0647841db24a";
+      const how = kind === "whatsapp" ? "enviada via WhatsApp" : kind === "copy" ? "enviada (link copiado)" : "enviada (link aberto)";
+      try {
+        Promise.resolve(sb.from("activities").insert({ opportunity_id: saved.lead_id, type: "proposta", content: `Proposta #${saved.number} ${how}`, created_by: validUserId })).catch(() => {});
+      } catch (_) {}
+      logCrmNote(saved.lead_id, `📤 Proposta solar #${saved.number} ${how}.`);
+      if (lead && ["Lead", "Qualificado"].includes(lead.status)) {
+        Promise.resolve(sb.from("opportunities").update({ status: "Proposta" }).eq("id", lead.id)).catch(() => {});
+      }
+    } finally {
       shareLockRef.current = false;
-    }, 600);
-    const token = current.current?.public_token || (proposal as any)?.public_token || `tok_${Math.random().toString(36).substring(2, 12)}`;
-    const url = `${window.location.origin}/p/${token}`;
-    const draft = !current.current || current.current.status === "rascunho";
-
-    if (kind === "open") {
-      // Abre imediatamente no clique com a URL real (zero about:blank, zero bloqueio de popup)
-      window.open(url, "_blank");
-      // Salva silenciosamente e atualiza status em background
-      save({
-        silent: true,
-        extra: {
-          public_token: token,
-          ...(draft ? { status: "enviada", sent_at: new Date().toISOString(), valid_until: addDays(inputs!.validityDays) } : {})
-        }
-      }).then((saved) => {
-        if (saved && draft) {
-          reward("envio", saved.id);
-          const sb = supabase();
-          const isUuid = (val?: string | null) => typeof val === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val);
-          const validUserId = isUuid(user?.id) ? (user?.id as string) : "7dacc88f-9ebd-4710-a1be-0647841db24a";
-          try {
-            Promise.resolve(sb.from("activities").insert({ opportunity_id: saved.lead_id, type: "proposta", content: `Proposta #${saved.number} enviada`, created_by: validUserId })).catch(() => {});
-          } catch (_) {}
-          logCrmNote(saved.lead_id, `📤 Proposta solar #${saved.number} aberta / visualizada.`);
-          if (lead && ["Lead", "Qualificado"].includes(lead.status)) {
-            Promise.resolve(sb.from("opportunities").update({ status: "Proposta" }).eq("id", lead.id)).catch(() => {});
-          }
-        }
-      });
-      return;
-    }
-
-    if (kind === "copy") {
-      await navigator.clipboard.writeText(url).catch(() => {});
-      toast.success("Link da proposta copiado!");
-      save({
-        silent: true,
-        extra: {
-          public_token: token,
-          ...(draft ? { status: "enviada", sent_at: new Date().toISOString(), valid_until: addDays(inputs!.validityDays) } : {})
-        }
-      });
-      return;
-    }
-
-    if (kind === "whatsapp") {
-      const first = lead?.name.split(" ")[0] ?? "";
-      const msg = `Olá${first ? `, ${first}` : ""}! ☀️\n\nPreparei sua proposta de energia solar: sistema de ${fmtNum(pricing!.powerKwp, 2)} kWp, com economia estimada de ${brl(energy!.monthlySavings)} por mês.\n\nConfira todos os detalhes aqui:\n${url}`;
-      const wa = whatsappUrl(lead?.phone, msg);
-      window.open(wa, "_blank");
-      save({
-        silent: true,
-        extra: {
-          public_token: token,
-          ...(draft ? { status: "enviada", sent_at: new Date().toISOString(), valid_until: addDays(inputs!.validityDays) } : {})
-        }
-      }).then((saved) => {
-        if (saved && draft) {
-          reward("envio", saved.id);
-          const sb = supabase();
-          const isUuid = (val?: string | null) => typeof val === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val);
-          const validUserId = isUuid(user?.id) ? (user?.id as string) : "7dacc88f-9ebd-4710-a1be-0647841db24a";
-          try {
-            Promise.resolve(sb.from("activities").insert({ opportunity_id: saved.lead_id, type: "proposta", content: `Proposta #${saved.number} enviada via WhatsApp`, created_by: validUserId })).catch(() => {});
-          } catch (_) {}
-          logCrmNote(saved.lead_id, `📤 Proposta solar #${saved.number} enviada ao cliente via WhatsApp.`);
-          if (lead && ["Lead", "Qualificado"].includes(lead.status)) {
-            Promise.resolve(sb.from("opportunities").update({ status: "Proposta" }).eq("id", lead.id)).catch(() => {});
-          }
-        }
-      });
-      return;
     }
   }
 

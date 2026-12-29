@@ -16,6 +16,7 @@ import {
 } from 'recharts';
 import { FinancialProlabore } from '../components/FinancialProlabore';
 import { useApp } from '../contexts/AppContext';
+import { todayIso } from '../lib/dates';
 
 // ─── Types ─────────────────────────────────────────────────────────────────────
 type TransactionType = 'receita' | 'custo' | 'despesa';
@@ -100,7 +101,7 @@ const emptyForm = () => ({
     type: 'receita' as TransactionType,
     category: 'instalacao_residencial' as Category,
     amount: '',
-    date: new Date().toISOString().split('T')[0],
+    date: todayIso(),
     note: '',
 });
 
@@ -124,12 +125,9 @@ const Financial: React.FC = () => {
     const [viewMode, setViewMode] = useState<'monthly' | 'ytd'>('monthly');
 
     // Filters
-    const now = new Date();
-    const [filterMonth, setFilterMonth] = useState(() => {
-        const currentM = now.getMonth() + 1;
-        return (currentM === 11 && now.getDate() <= 10) ? 10 : currentM;
-    });
-    const [filterYear, setFilterYear] = useState(now.getFullYear());
+    const [todayY, todayM, todayD] = todayIso().split('-').map(Number);
+    const [filterMonth, setFilterMonth] = useState(() => (todayM === 11 && todayD <= 10) ? 10 : todayM);
+    const [filterYear, setFilterYear] = useState(todayY);
 
     // Form
     const [showForm, setShowForm] = useState(false);

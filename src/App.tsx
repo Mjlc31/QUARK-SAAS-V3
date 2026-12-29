@@ -49,8 +49,10 @@ import { motion } from 'framer-motion';
 // Só fade de entrada: o slide lateral + AnimatePresence mode="wait" estouravam a largura e atrasavam cada troca de tela no celular.
 const pageTransition = { initial: { opacity: 0 }, animate: { opacity: 1 }, transition: { duration: 0.15 } };
 
-const PageWrapper: React.FC<{ children: React.ReactNode }> = ({ children }) => (
-  <motion.div {...pageTransition} className="h-full">
+// No celular a página cresce com o conteúdo, para o espaço da barra de baixo valer no fim da rolagem.
+// `fill`: telas que rolam por dentro e precisam da altura exata.
+const PageWrapper: React.FC<{ children: React.ReactNode; fill?: boolean }> = ({ children, fill }) => (
+  <motion.div {...pageTransition} className={fill ? "h-full" : "h-full max-lg:h-auto max-lg:min-h-full"}>
     {/* Isola o crash na página: sidebar/portal continuam navegáveis (Routes remonta por pathname) */}
     <ErrorBoundary>{children}</ErrorBoundary>
   </motion.div>
@@ -95,7 +97,7 @@ const MainLayout: React.FC = () => {
             <Route path="/propostas/nova" element={<PageWrapper><ProposalEditorPage /></PageWrapper>} />
             <Route path="/propostas/:id" element={<PageWrapper><ProposalEditorPage /></PageWrapper>} />
             <Route path="/contratos" element={<PageWrapper><Contracts /></PageWrapper>} />
-            <Route path="/engineering" element={<PageWrapper><Engineering /></PageWrapper>} />
+            <Route path="/engineering" element={<PageWrapper fill><Engineering /></PageWrapper>} />
             <Route path="/tasks" element={<PageWrapper><Tasks /></PageWrapper>} />
             <Route path="/maintenance" element={<PageWrapper><Maintenance /></PageWrapper>} />
             <Route path="/financeiro" element={<PageWrapper><Financial /></PageWrapper>} />
@@ -148,7 +150,7 @@ const PortalLayout: React.FC = () => {
   return (
     <div className="min-h-[100dvh] bg-quark-bg text-slate-200 font-sans selection:bg-lime-500/30 overflow-hidden flex flex-col">
       <PortalNavigation />
-      <main className="flex-1 pb-20 md:pb-0 overflow-y-auto overflow-x-hidden custom-scrollbar">
+      <main className="flex-1 pb-[calc(5rem+env(safe-area-inset-bottom))] md:pb-0 overflow-y-auto overflow-x-hidden custom-scrollbar">
         <Suspense fallback={<SkeletonLoader />}>
           <PortalProtectedRoute>
             <Routes location={location} key={location.pathname}>
