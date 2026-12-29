@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Instagram,
   Calendar,
@@ -115,6 +115,12 @@ function avisoDe(post: SocialPost) {
   return '';
 }
 
+/** Redes suportadas pelo servidor para agendamento em lote. */
+const PLATAFORMAS_ATIVAS = ['instagram'] as const;
+type PlataformaAtiva = (typeof PLATAFORMAS_ATIVAS)[number];
+const plataformaAtiva = (p: string): p is PlataformaAtiva =>
+  (PLATAFORMAS_ATIVAS as readonly string[]).includes(p);
+
 /** O agendado mais perto de sair (a lista do servidor vem do mais novo para o mais velho). */
 const proximo = (posts: SocialPost[]) =>
   posts
@@ -141,11 +147,9 @@ export const SocialStudio: React.FC = () => {
   const [staggerStartDate, setStaggerStartDate] = useState(
     addDaysIso(1)
   );
-  const [selectedPlatforms, setSelectedPlatforms] = useState<string[]>([
-    'instagram',
-    'tiktok',
-    'youtube_shorts'
-  ]);
+  const [selectedPlatforms, setSelectedPlatforms] = useState<PlataformaAtiva[]>(['instagram']);
+  const [schedulingBulk, setSchedulingBulk] = useState(false);
+  const schedulingBulkRef = useRef(false);
   const [globalCaption, setGlobalCaption] = useState('');
   const [aiTopic, setAiTopic] = useState('');
   const [aiGenerating, setAiGenerating] = useState(false);
@@ -414,8 +418,9 @@ export const SocialStudio: React.FC = () => {
     }
   };
 
-  // Alternar plataformas no agendador em massa
+  // Alternar plataformas no agendador em massa (apenas redes suportadas pelo servidor)
   const togglePlatform = (p: string) => {
+    if (!plataformaAtiva(p)) return;
     setSelectedPlatforms(prev =>
       prev.includes(p) ? prev.filter(item => item !== p) : [...prev, p]
     );
@@ -448,11 +453,19 @@ export const SocialStudio: React.FC = () => {
 
   // Submeter agendamento em massa
   const handleScheduleBulk = async () => {
+    if (schedulingBulkRef.current) return;
     if (bulkVideos.length === 0) {
       toast.error('Adicione pelo menos um vídeo para agendar.');
       return;
     }
+    const platforms = selectedPlatforms.filter(plataformaAtiva);
+    if (platforms.length === 0) {
+      toast.error('Selecione o Instagram para agendar o lote.');
+      return;
+    }
 
+    schedulingBulkRef.current = true;
+    setSchedulingBulk(true);
     try {
       toast.loading(`Agendando ${bulkVideos.length} vídeos com espaçamento automático...`, {
         id: 'bulk'
@@ -465,7 +478,8 @@ export const SocialStudio: React.FC = () => {
           time_of_day: staggerStartTime
         },
         account_id: accounts[0]?.id || 'acc_quarkenergia_main',
-        caption: globalCaption
+        caption: globalCaption,
+        platforms
       });
 
       toast.success(`Parabéns! ${bulkVideos.length} Reels agendados com sucesso!`, { id: 'bulk' });
@@ -475,6 +489,9 @@ export const SocialStudio: React.FC = () => {
     } catch (err: any) {
       toast.error(err.message || 'Erro ao agendar vídeos.', { id: 'bulk' });
       loadData();
+    } finally {
+      schedulingBulkRef.current = false;
+      setSchedulingBulk(false);
     }
   };
 
@@ -1236,57 +1253,72 @@ export const SocialStudio: React.FC = () => {
               </div>
             </div>
 
-            {/* Seleção de Plataformas (Multi-Cross Posting) */}
+            {/* Seleção de Plataformas */}
             <div className="glass-panel p-5 rounded-2xl border border-white/10 bg-zinc-900/40 space-y-3">
               <span className="text-xs font-bold text-zinc-400 uppercase tracking-wider block">
-                Canais de Distribuição Simultânea
+                Canais de Publicação
               </span>
-              <div className="grid grid-cols-3 gap-3">
-                <div
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <button
+                  type="button"
                   onClick={() => togglePlatform('instagram')}
-                  className={`p-3 rounded-xl border cursor-pointer transition-all flex items-center gap-2.5 ${
+                  aria-pressed={selectedPlatforms.includes('instagram')}
+                  className={`p-3 rounded-xl border cursor-pointer transition-all flex items-center gap-2.5 text-left w-full min-w-0 ${
                     selectedPlatforms.includes('instagram')
                       ? 'bg-pink-500/10 border-pink-500/40 text-white'
-                      : 'bg-zinc-950 border-white/5 text-zinc-500'
+                      : 'bg-zinc-950 border-white/10 text-zinc-400 hover:border-white/25 hover:text-zinc-200'
                   }`}
                 >
-                  <Instagram size={18} className="text-pink-400" />
-                  <div>
-                    <span className="text-xs font-bold block">Instagram Reels</span>
-                    <span className="text-[10px] text-zinc-400">@quarkenergia</span>
+                  <Instagram size={18} className="text-pink-400 flex-shrink-0" />
+                  <div className="min-w-0">
+                    <span className="text-xs font-bold block leading-tight break-words">
+                      Instagram Reels
+                    </span>
+                    <span className="text-[11px] text-zinc-400 block mt-0.5 leading-snug break-words">
+                      {mainAccount?.username ? `@${mainAccount.username}` : 'Conta do Instagram'}
+                    </span>
                   </div>
-                </div>
+                </button>
 
-                <div
-                  onClick={() => togglePlatform('tiktok')}
-                  className={`p-3 rounded-xl border cursor-pointer transition-all flex items-center gap-2.5 ${
-                    selectedPlatforms.includes('tiktok')
-                      ? 'bg-cyan-500/10 border-cyan-500/40 text-white'
-                      : 'bg-zinc-950 border-white/5 text-zinc-500'
-                  }`}
+                <button
+                  type="button"
+                  disabled
+                  aria-disabled="true"
+                  className="p-3 rounded-xl border border-dashed border-white/15 bg-zinc-950/60 cursor-not-allowed flex items-center gap-2.5 text-left w-full min-w-0"
                 >
-                  <Smartphone size={18} className="text-cyan-400" />
-                  <div>
-                    <span className="text-xs font-bold block">TikTok</span>
-                    <span className="text-[10px] text-zinc-400">Pronto para envio</span>
+                  <Smartphone size={18} className="text-zinc-500 flex-shrink-0" />
+                  <div className="min-w-0">
+                    <span className="text-xs font-bold block text-zinc-300 leading-tight break-words">
+                      TikTok
+                    </span>
+                    <span className="text-[11px] text-zinc-400 block mt-0.5 leading-snug break-words">
+                      Ainda não disponível
+                    </span>
                   </div>
-                </div>
+                </button>
 
-                <div
-                  onClick={() => togglePlatform('youtube_shorts')}
-                  className={`p-3 rounded-xl border cursor-pointer transition-all flex items-center gap-2.5 ${
-                    selectedPlatforms.includes('youtube_shorts')
-                      ? 'bg-red-500/10 border-red-500/40 text-white'
-                      : 'bg-zinc-950 border-white/5 text-zinc-500'
-                  }`}
+                <button
+                  type="button"
+                  disabled
+                  aria-disabled="true"
+                  className="p-3 rounded-xl border border-dashed border-white/15 bg-zinc-950/60 cursor-not-allowed flex items-center gap-2.5 text-left w-full min-w-0"
                 >
-                  <Tv size={18} className="text-red-400" />
-                  <div>
-                    <span className="text-xs font-bold block">YouTube Shorts</span>
-                    <span className="text-[10px] text-zinc-400">Canal Quark</span>
+                  <Tv size={18} className="text-zinc-500 flex-shrink-0" />
+                  <div className="min-w-0">
+                    <span className="text-xs font-bold block text-zinc-300 leading-tight break-words">
+                      YouTube Shorts
+                    </span>
+                    <span className="text-[11px] text-zinc-400 block mt-0.5 leading-snug break-words">
+                      Ainda não disponível
+                    </span>
                   </div>
-                </div>
+                </button>
               </div>
+              {selectedPlatforms.length === 0 && (
+                <p role="alert" className="text-xs text-amber-300">
+                  Selecione o Instagram para agendar o lote.
+                </p>
+              )}
             </div>
 
             {/* Configurações do Smart Stagger */}
@@ -1411,7 +1443,7 @@ export const SocialStudio: React.FC = () => {
                   ))}
                 </div>
 
-                <div className="pt-3 border-t border-white/10 flex items-center justify-between">
+                <div className="pt-3 border-t border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   {slots ? (
                     <div className="text-xs text-zinc-400">
                       Período: <strong className="text-white">{calculateSlotDate(0)}</strong> até{' '}
@@ -1425,11 +1457,15 @@ export const SocialStudio: React.FC = () => {
 
                   <button
                     onClick={handleScheduleBulk}
-                    disabled={!slots}
-                    className="disabled:opacity-40 disabled:pointer-events-none px-6 py-2.5 rounded-xl text-xs font-bold bg-lime-500 hover:bg-lime-400 text-black shadow-lg shadow-lime-500/20 transition-all active:scale-95 flex items-center gap-2"
+                    disabled={!slots || selectedPlatforms.length === 0 || schedulingBulk}
+                    className="disabled:opacity-40 disabled:pointer-events-none px-6 py-2.5 rounded-xl text-xs font-bold bg-lime-500 hover:bg-lime-400 text-black shadow-lg shadow-lime-500/20 transition-all active:scale-95 flex items-center justify-center gap-2"
                   >
                     <Check size={16} />
-                    <span>Confirmar e Agendar Todos ({bulkVideos.length})</span>
+                    <span>
+                      {schedulingBulk
+                        ? 'Agendando...'
+                        : `Confirmar e Agendar Todos (${bulkVideos.length})`}
+                    </span>
                   </button>
                 </div>
               </div>
