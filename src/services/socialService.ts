@@ -1,5 +1,3 @@
-import { supabase } from '../lib/supabaseClient';
-
 export interface SocialAccount {
   id: string;
   platform: 'instagram' | 'facebook' | 'tiktok' | 'youtube';
@@ -27,8 +25,8 @@ export interface SocialPost {
   scheduled_at: string;
   published_at?: string;
   published_post_url?: string;
-  views_count?: number;
-  likes_count?: number;
+  views_count?: number | null;
+  likes_count?: number | null;
   is_live_synced?: boolean;
   platforms?: Array<'instagram' | 'tiktok' | 'youtube_shorts' | 'facebook'>;
   error_message?: string;
@@ -36,9 +34,9 @@ export interface SocialPost {
 }
 
 export interface SocialAnalytics {
-  totalViews: number;
-  avgViews: number;
-  engagementRate: string;
+  totalViews: number | null;
+  avgViews: number | null;
+  engagementRate: string | null;
   publishedCount: number;
   scheduledCount: number;
   bestReel?: {
@@ -59,9 +57,9 @@ export interface SocialAnalytics {
     platforms?: string[];
   } | null;
   tokenHealth: {
-    status: 'healthy' | 'warning' | 'expired';
-    daysRemaining: number;
-    expiresAt: string;
+    status: 'healthy' | 'expiring' | 'expired' | 'unknown';
+    daysRemaining: number | null;
+    expiresAt: string | null;
   };
 }
 
@@ -82,53 +80,43 @@ export interface BulkUploadItem {
 
 const API_BASE = '/api/social';
 
+export const INDISPONIVEL = 'Estúdio indisponível: sem resposta do servidor.';
+
+/** Toda resposta passa por aqui: sem servidor ou recusada, vira erro. */
+async function pedir(caminho: string, falha: string, init?: RequestInit): Promise<any> {
+  let res: Response;
+  let data: any;
+  try {
+    res = await fetch(`${API_BASE}${caminho}`, init);
+    data = await res.json();
+  } catch {
+    throw new Error(INDISPONIVEL);
+  }
+  if (res.status === 401) throw new Error('Sua sessão expirou. Entre novamente.');
+  if (!res.ok || data?.success === false) throw new Error(data?.error || falha);
+  return data;
+}
+
+const enviar = (method: string, body?: unknown): RequestInit => ({
+  method,
+  ...(body !== undefined && { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+});
+
 export const socialService = {
   /**
    * Lista todas as contas sociais conectadas
    */
   async getAccounts(): Promise<SocialAccount[]> {
-    try {
-      const res = await fetch(`${API_BASE}/accounts`);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json();
-      return data.accounts || [];
-    } catch (err) {
-      console.warn('[socialService] Erro ao buscar contas via API, tentando fallback local/Supabase:', err);
-      // Fallback Supabase
-      try {
-        const { data } = await supabase.from('social_accounts').select('*');
-        if (data && data.length > 0) return data;
-      } catch (_) {}
-
-      // Fallback mock seguro
-      return [
-        {
-          id: 'acc_quarkenergia_main',
-          platform: 'instagram',
-          account_name: 'Quark Energia Solar',
-          username: 'quarkenergia',
-          avatar_url: 'https://images.unsplash.com/photo-1509391365360-2e959784a276?w=200&auto=format&fit=crop&q=80',
-          instagram_business_id: '28325324583776747',
-          account_type: 'BUSINESS',
-          media_count: 168,
-          followers_count: 14820,
-          status: 'connected',
-          token_expires_at: '2026-12-31T23:59:59Z'
-        }
-      ];
-    }
+    const data = await pedir('/accounts', INDISPONIVEL);
+    if (!Array.isArray(data.accounts)) throw new Error(INDISPONIVEL);
+    return data.accounts;
   },
 
   /**
    * Conecta Instagram via fluxo estilo Cut.Pro (OAuth Dialog ou Instant Connect)
    */
   async connectInstagram(type = 'instagram', from = window.location.href) {
-    const res = await fetch(`${API_BASE}/connect`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ type, from })
-    });
-    const data = await res.json();
+    const data = await pedir('/connect', 'Erro ao conectar conta.', enviar('POST', { type, from }));
     if (data.data?.AuthUrl) {
       window.location.href = data.data.AuthUrl;
     }
@@ -139,52 +127,34 @@ export const socialService = {
    * Conecta conta via Access Token manual ou token direto da Meta
    */
   async connectManualToken(token?: string, account_name?: string): Promise<{ success: boolean; account?: SocialAccount; error?: string }> {
-    const res = await fetch(`${API_BASE}/accounts/connect-token`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ token, account_name })
-    });
-    return res.json();
+    return pedir('/accounts/connect-token', 'Erro ao validar token.', enviar('POST', { token, account_name }));
   },
 
   /**
    * Desconecta uma conta social
    */
-  async disconnectAccount(id: string): Promise<boolean> {
-    const res = await fetch(`${API_BASE}/accounts/${id}`, { method: 'DELETE' });
-    return res.ok;
+  async disconnectAccount(id: string): Promise<void> {
+    await pedir(`/accounts/${id}`, 'Não foi possível desconectar a conta.', enviar('DELETE'));
   },
 
   /**
    * Lista posts agendados e publicados com suporte a sincronização ao vivo
    */
   async getPosts(options: { status?: string; include_live?: boolean } = {}): Promise<SocialPost[]> {
-    try {
-      const query = new URLSearchParams();
-      if (options.status) query.append('status', options.status);
-      if (options.include_live) query.append('include_live', 'true');
+    const query = new URLSearchParams();
+    if (options.status) query.append('status', options.status);
+    if (options.include_live) query.append('include_live', 'true');
 
-      const res = await fetch(`${API_BASE}/posts?${query.toString()}`);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json();
-      return data.posts || [];
-    } catch (err) {
-      console.warn('[socialService] Erro ao buscar posts via API:', err);
-      return [];
-    }
+    const data = await pedir(`/posts?${query.toString()}`, INDISPONIVEL);
+    if (!Array.isArray(data.posts)) throw new Error(INDISPONIVEL);
+    return data.posts;
   },
 
   /**
    * Cria agendamento individual
    */
   async createPost(post: Partial<SocialPost>): Promise<SocialPost> {
-    const res = await fetch(`${API_BASE}/posts`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(post)
-    });
-    const data = await res.json();
-    if (!data.success) throw new Error(data.error || 'Falha ao agendar post');
+    const data = await pedir('/posts', 'Falha ao agendar post', enviar('POST', post));
     return data.posts?.[0];
   },
 
@@ -197,43 +167,23 @@ export const socialService = {
     account_id?: string;
     caption?: string;
   }): Promise<{ count: number; posts: SocialPost[] }> {
-    const res = await fetch(`${API_BASE}/posts`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(params)
-    });
-    const data = await res.json();
-    if (!data.success) throw new Error(data.error || 'Falha ao agendar em massa');
-    return data;
+    return pedir('/posts', 'Falha ao agendar em massa', enviar('POST', params));
   },
 
   /**
    * Gera legendas persuasivas com IA (Gemini Copilot)
    */
   async generateCaptions(topic: string, tone = 'persuasivo', cta_type = 'whatsapp'): Promise<Array<{ title: string; caption: string; hashtags: string[] }>> {
-    try {
-      const res = await fetch(`${API_BASE}/posts/generate-captions`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ topic, tone, cta_type })
-      });
-      const data = await res.json();
-      return data.captions || [];
-    } catch (err) {
-      console.error('[socialService] Erro ao gerar legendas:', err);
-      return [];
-    }
+    const data = await pedir('/posts/generate-captions', 'Erro ao gerar legendas com IA.', enviar('POST', { topic, tone, cta_type }));
+    if (!data.captions?.length) throw new Error('Erro ao gerar legendas com IA.');
+    return data.captions;
   },
 
   /**
    * Publica imediatamente um post da fila
    */
   async publishNow(postId: string): Promise<SocialPost> {
-    const res = await fetch(`${API_BASE}/posts/${postId}/publish-now`, {
-      method: 'POST'
-    });
-    const data = await res.json();
-    if (!data.success) throw new Error(data.error || 'Falha ao publicar post');
+    const data = await pedir(`/posts/${postId}/publish-now`, 'Falha ao publicar post', enviar('POST'));
     return data.post;
   },
 
@@ -241,13 +191,7 @@ export const socialService = {
    * Atualiza / Reagenda post existente
    */
   async updatePost(postId: string, patch: Partial<SocialPost>): Promise<SocialPost> {
-    const res = await fetch(`${API_BASE}/posts/${postId}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(patch)
-    });
-    const data = await res.json();
-    if (!data.success) throw new Error(data.error || 'Falha ao atualizar post');
+    const data = await pedir(`/posts/${postId}`, 'Falha ao atualizar post', enviar('PATCH', patch));
     return data.post;
   },
 
@@ -269,37 +213,21 @@ export const socialService = {
   /**
    * Exclui post da fila
    */
-  async deletePost(postId: string): Promise<boolean> {
-    const res = await fetch(`${API_BASE}/posts/${postId}`, { method: 'DELETE' });
-    return res.ok;
+  async deletePost(postId: string): Promise<void> {
+    await pedir(`/posts/${postId}`, 'Erro ao excluir post.', enviar('DELETE'));
   },
 
   /**
    * Faz upload de mídia para Supabase Storage / CDN com URL pública HTTPS permanente
    */
   async uploadMedia(fileData: string, filename: string, mimeType = 'video/mp4'): Promise<{ success: boolean; url: string; filename: string }> {
-    const res = await fetch(`${API_BASE}/upload-media`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ file_data: fileData, filename, mime_type: mimeType })
-    });
-    if (res.status === 401) throw new Error('Sua sessão expirou. Entre novamente para enviar.');
-    const data = await res.json();
-    if (!data.success) throw new Error(data.error || 'Falha no upload de mídia');
-    return data;
+    return pedir('/upload-media', 'Falha no upload de mídia', enviar('POST', { file_data: fileData, filename, mime_type: mimeType }));
   },
 
   /**
    * Renova token de longa duração da Meta por mais 60 dias
    */
   async refreshToken(token?: string): Promise<{ success: boolean; access_token: string; expires_at: string; message: string }> {
-    const res = await fetch(`${API_BASE}/token/refresh`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ token })
-    });
-    const data = await res.json();
-    if (!data.success) throw new Error(data.error || 'Falha ao renovar token');
-    return data;
+    return pedir('/token/refresh', 'Falha ao renovar token', enviar('POST', { token }));
   }
 };

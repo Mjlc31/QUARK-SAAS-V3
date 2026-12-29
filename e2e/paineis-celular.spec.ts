@@ -30,7 +30,7 @@ async function abrirTela(page: Page, rota: string) {
     const linhas = TABELAS[new URL(route.request().url()).pathname.split("/rest/v1/")[1]] ?? [];
     return json(route, route.request().headers().accept?.includes("pgrst.object") ? (linhas[0] ?? null) : linhas);
   });
-  await page.route(/^https?:\/\/[^/]+\/(api|agent)\//, (route) => json(route, { posts: [POST], blocos: [{ t: "p", text: "Texto do contrato" }] }));
+  await page.route(/^https?:\/\/[^/]+\/(api|agent)\//, (route) => json(route, { posts: [POST], accounts: [], blocos: [{ t: "p", text: "Texto do contrato" }] }));
   const cdp = await page.context().newCDPSession(page);
   await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets: SAFE });
   await page.goto(rota, { waitUntil: "domcontentloaded" });

@@ -61,6 +61,7 @@ export function formatDateTime(iso: string | null | undefined) {
 export function toLocalInput(iso: string | null | undefined) {
   if (!iso) return "";
   const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
   const off = d.getTimezoneOffset();
   return new Date(d.getTime() - off * 60000).toISOString().slice(0, 16);
 }
