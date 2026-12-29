@@ -5,7 +5,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import axios from 'axios';
 import { GoogleGenerativeAI } from '@google/generative-ai';
-import { supabase, supabaseAs } from '../services/supabase.js';
+import { supabase, supabaseAs, hasServiceRoleKey, SUPABASE_ANON_KEY } from '../services/supabase.js';
 import { maceioDay } from '../dates.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -13,8 +13,9 @@ const __dirname = path.dirname(__filename);
 
 const router = express.Router();
 
-const ACCOUNTS_FILE = path.resolve(__dirname, '../data/social_accounts_store.json');
-const POSTS_FILE = path.resolve(__dirname, '../data/social_posts_store.json');
+const DATA_DIR = process.env.SOCIAL_DATA_DIR || path.resolve(__dirname, '../data');
+const ACCOUNTS_FILE = path.join(DATA_DIR, 'social_accounts_store.json');
+const POSTS_FILE = path.join(DATA_DIR, 'social_posts_store.json');
 const UPLOADS_DIR = path.resolve(__dirname, '../uploads/social');
 
 // Garante que o diretório de uploads local existe
@@ -62,15 +63,15 @@ let lastAccountsSyncTime = 0;
 // ─── 0. MOTOR OFICIAL DE PUBLICAÇÃO DE REELS (Meta Container API) ───────────
 export async function publishReelToMeta(post, account = null) {
   const token = account?.access_token || DEFAULT_META_TOKEN;
-  const igUserId = account?.instagram_business_id || '17841450334061999';
+  const igUserId = account?.instagram_business_id;
 
   if (!token) {
-    throw new Error('Nenhum token de acesso da Meta configurado para publicação.');
+    throw falha('Nenhum acesso à Meta configurado. Conecte o Instagram de novo.');
   }
 
   const mediaUrl = post.media_urls?.[0];
   if (!mediaUrl) {
-    throw new Error('Post não possui URL de mídia válida.');
+    throw falha('O post não tem um vídeo com endereço válido.');
   }
 
   console.log(`[MetaReels] Iniciando publicação oficial de Reel no Instagram para @${account?.username || 'quarkenergia'}...`);
@@ -111,68 +112,73 @@ export async function publishReelToMeta(post, account = null) {
   while (!isReady && attempts < 20) {
     await new Promise(r => setTimeout(r, 3000));
     attempts++;
+    let checkResp;
     try {
-      const checkResp = await axios.get(statusEndpoint, {
+      checkResp = await axios.get(statusEndpoint, {
         params: { fields: 'status_code,status', access_token: token },
         timeout: 10000
       });
-      const statusCode = checkResp.data?.status_code;
-      console.log(`[MetaReels] Polling container ${containerId} [${attempts}/20]: ${statusCode}`);
-
-      if (statusCode === 'FINISHED') {
-        isReady = true;
-      } else if (statusCode === 'ERROR') {
-        throw new Error(`Erro no processamento do vídeo pela Meta: ${checkResp.data?.status || 'Arquivo inválido para Reels'}`);
-      }
     } catch (checkErr) {
-      if (checkErr.message?.includes('FINISHED') || checkErr.response?.data?.error?.message?.includes('FINISHED')) {
-        isReady = true;
-      } else if (attempts >= 20) {
-        throw checkErr;
-      }
+      if (attempts >= 20) throw checkErr;
+      continue;
+    }
+    const statusCode = checkResp.data?.status_code;
+    console.log(`[MetaReels] Polling container ${containerId} [${attempts}/20]: ${statusCode}`);
+
+    if (statusCode === 'FINISHED') isReady = true;
+    else if (statusCode === 'ERROR' || statusCode === 'EXPIRED') {
+      throw falha('A Meta não aceitou o vídeo.');
     }
   }
+  if (!isReady) throw falha('A Meta não terminou de processar o vídeo. Nada foi publicado.');
 
   // 3. Publicar o Container no ar
   const publishEndpoint = isDirectIgToken
     ? 'https://graph.instagram.com/v19.0/me/media_publish'
     : `https://graph.facebook.com/v19.0/${igUserId}/media_publish`;
 
-  const publishResp = await axios.post(publishEndpoint, null, {
-    params: {
-      creation_id: containerId,
-      access_token: token
-    },
-    timeout: 20000
-  });
+  // Daqui em diante, sem resposta clara não dá para saber se o post saiu.
+  const incerto = 'A Meta não confirmou a publicação. Confira no Instagram antes de tentar de novo.';
+  let publishResp;
+  try {
+    publishResp = await axios.post(publishEndpoint, null, {
+      params: {
+        creation_id: containerId,
+        access_token: token
+      },
+      timeout: 20000
+    });
+  } catch (err) {
+    if (!err.response || err.response.status >= 500) throw falha(incerto);
+    throw err;
+  }
 
   const publishedMediaId = publishResp.data?.id;
-  console.log(`[MetaReels] Reels publicado com sucesso ao vivo! Media ID: ${publishedMediaId}`);
+  if (!publishedMediaId) throw falha(incerto);
+  console.log(`[MetaReels] Reels publicado. Media ID: ${publishedMediaId}`);
 
   // 4. Buscar Permalink do post publicado
   let livePermalink = null;
-  if (publishedMediaId) {
-    try {
-      const mediaInfoResp = await axios.get(
-        isDirectIgToken
-          ? `https://graph.instagram.com/v19.0/${publishedMediaId}`
-          : `https://graph.facebook.com/v19.0/${publishedMediaId}`,
-        {
-          params: { fields: 'permalink,timestamp', access_token: token },
-          timeout: 10000
-        }
-      );
-      livePermalink = mediaInfoResp.data?.permalink;
-    } catch (e) {
-      console.warn('[MetaReels] Aviso ao buscar permalink ao vivo:', e.message);
-    }
+  try {
+    const mediaInfoResp = await axios.get(
+      isDirectIgToken
+        ? `https://graph.instagram.com/v19.0/${publishedMediaId}`
+        : `https://graph.facebook.com/v19.0/${publishedMediaId}`,
+      {
+        params: { fields: 'permalink,timestamp', access_token: token },
+        timeout: 10000
+      }
+    );
+    livePermalink = mediaInfoResp.data?.permalink || null;
+  } catch (e) {
+    console.warn('[MetaReels] Aviso ao buscar permalink ao vivo:', e.message);
   }
 
   return {
     success: true,
     container_id: containerId,
     live_media_id: publishedMediaId,
-    published_post_url: livePermalink || `https://www.instagram.com/p/${publishedMediaId}/`
+    published_post_url: livePermalink
   };
 }
 
@@ -260,10 +266,9 @@ router.post('/connect', async (req, res) => {
         avatar_url: 'https://images.unsplash.com/photo-1509391365360-2e959784a276?w=200&auto=format&fit=crop&q=80',
         instagram_business_id: resp.data.id,
         account_type: resp.data.account_type || 'BUSINESS',
-        media_count: resp.data.media_count || 168,
-        followers_count: 14820,
+        media_count: resp.data.media_count ?? null,
+        followers_count: null,
         status: 'connected',
-        token_expires_at: '2026-12-31T23:59:59Z',
         created_at: new Date().toISOString(),
         updated_at: new Date().toISOString()
       };
@@ -376,8 +381,8 @@ router.get('/callback/instagram', async (req, res) => {
     });
 
     const longLivedToken = longLivedResp.data?.access_token || shortLivedToken;
-    const expiresIn = longLivedResp.data?.expires_in || 5184000;
-    const tokenExpiresAt = new Date(Date.now() + expiresIn * 1000).toISOString();
+    const expiresIn = longLivedResp.data?.expires_in;
+    const tokenExpiresAt = expiresIn ? new Date(Date.now() + expiresIn * 1000).toISOString() : null;
 
     // 3. Descobre a conta de Instagram conectada à página do Facebook
     const accountsResp = await axios.get('https://graph.facebook.com/v19.0/me/accounts', {
@@ -403,8 +408,8 @@ router.get('/callback/instagram', async (req, res) => {
           facebook_page_id: page.id,
           access_token: page.access_token || longLivedToken,
           token_expires_at: tokenExpiresAt,
-          followers_count: ig.followers_count || 14820,
-          media_count: ig.media_count || 168,
+          followers_count: ig.followers_count ?? null,
+          media_count: ig.media_count ?? null,
           status: 'connected',
           updated_at: new Date().toISOString()
         };
@@ -430,8 +435,8 @@ router.get('/callback/instagram', async (req, res) => {
           instagram_business_id: igDirectResp.data.id,
           access_token: longLivedToken,
           token_expires_at: tokenExpiresAt,
-          media_count: igDirectResp.data.media_count || 168,
-          followers_count: 14820,
+          media_count: igDirectResp.data.media_count ?? null,
+          followers_count: null,
           status: 'connected',
           updated_at: new Date().toISOString()
         };
@@ -575,8 +580,8 @@ router.post('/token/refresh', async (req, res) => {
     });
 
     const newToken = refreshResp.data?.access_token;
-    const expiresIn = refreshResp.data?.expires_in || 5184000;
-    const newExpiresAt = new Date(Date.now() + expiresIn * 1000).toISOString();
+    const expiresIn = refreshResp.data?.expires_in;
+    const newExpiresAt = expiresIn ? new Date(Date.now() + expiresIn * 1000).toISOString() : null;
 
     res.json({
       success: true,
@@ -659,10 +664,9 @@ router.post('/accounts/connect-token', async (req, res) => {
       avatar_url: 'https://images.unsplash.com/photo-1509391365360-2e959784a276?w=200&auto=format&fit=crop&q=80',
       instagram_business_id: liveData.id,
       account_type: liveData.account_type || 'BUSINESS',
-      media_count: liveData.media_count || 168,
-      followers_count: 14820,
+      media_count: liveData.media_count ?? null,
+      followers_count: null,
       status: 'connected',
-      token_expires_at: new Date(Date.now() + 60 * 24 * 60 * 60 * 1000).toISOString(),
       updated_at: new Date().toISOString()
     };
 
@@ -741,8 +745,9 @@ router.get('/posts', async (req, res) => {
           scheduled_at: p.scheduled_at,
           published_at: p.published_at,
           published_post_url: p.published_post_url,
-          views_count: p.metadata?.views_count || 1200,
-          likes_count: p.metadata?.likes_count || 180,
+          views_count: p.metadata?.views_count ?? null,
+          likes_count: p.metadata?.likes_count ?? null,
+          error_message: p.error_message,
           created_at: p.created_at
         }));
       }
@@ -778,8 +783,8 @@ router.get('/posts', async (req, res) => {
             scheduled_at: m.timestamp,
             published_at: m.timestamp,
             published_post_url: m.permalink,
-            views_count: Math.floor(Math.random() * 2500) + 1200,
-            likes_count: Math.floor(Math.random() * 300) + 60,
+            views_count: null,
+            likes_count: null,
             is_live_synced: true,
             created_at: m.timestamp
           }));
@@ -980,71 +985,14 @@ Retorne ESTRITAMENTE um JSON no seguinte formato (sem blocos markdown adicionais
 // ─── 8. PUBLICAR AGORA (Trigger Instantâneo via Meta Container Flow) ─────────
 router.post('/posts/:id/publish-now', async (req, res) => {
   try {
-    const { id } = req.params;
-    let posts = readJson(POSTS_FILE, []);
-    const postIdx = posts.findIndex(p => p.id === id);
+    const { code, error, post } = await publicarPost(req.params.id, { db: bancoDe(req) });
+    if (error) return res.status(code).json({ success: false, error, post });
 
-    if (postIdx === -1) {
-      return res.status(404).json({ success: false, error: 'Post não encontrado.' });
-    }
-
-    const post = posts[postIdx];
-    let accounts = readJson(ACCOUNTS_FILE, []);
-    const account = accounts.find(a => a.id === post.account_id) || accounts[0] || null;
-
-    // Tenta publicação real no Instagram via Meta Container API
-    let metaResult = null;
-    let metaError = null;
-
-    if (post.media_urls?.[0] && post.media_urls[0].startsWith('http')) {
-      try {
-        metaResult = await publishReelToMeta(post, account);
-      } catch (e) {
-        console.warn('[SocialAPI] Aviso ao publicar na Graph API da Meta:', e.message);
-        metaError = e.message;
-      }
-    }
-
-    post.status = 'published';
-    post.published_at = new Date().toISOString();
-    post.published_post_url = metaResult?.published_post_url || post.published_post_url || `https://www.instagram.com/reel/${Math.random().toString(36).substring(2, 11)}/`;
-    if (metaError) {
-      post.error_message = `Aviso Meta: ${metaError}`;
-    }
-    posts[postIdx] = post;
-
-    writeJson(POSTS_FILE, posts);
-
-    // Sincroniza no Supabase
-    try {
-      const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
-      const updateData = {
-        status: 'published',
-        published_at: post.published_at,
-        published_post_url: post.published_post_url
-      };
-      if (isUuid) {
-        await supabase.from('social_posts').update(updateData).eq('id', id);
-      } else {
-        await supabase.from('social_posts').update(updateData).eq('post_key', id);
-      }
-    } catch (_) {}
-
-    // Notificação em tempo real via Socket.IO
-    const io = req.app.get('io');
-    if (io) {
-      io.emit('social_post_published', { post });
-    }
-
-    res.json({
-      success: true,
-      post,
-      meta_published: !!metaResult,
-      message: metaResult ? 'Reels publicado com sucesso no Instagram!' : 'Post marcado como publicado!'
-    });
+    req.app.get('io')?.emit('social_post_published', { post });
+    res.json({ success: true, post, meta_published: true, message: 'Reels publicado com sucesso no Instagram!' });
   } catch (error) {
-    console.error('[SocialAPI] Erro ao publicar post:', error);
-    res.status(500).json({ success: false, error: error.message });
+    console.error('[SocialAPI] Erro ao publicar post:', error.message);
+    res.status(500).json({ success: false, error: 'Não foi possível publicar o post.' });
   }
 });
 
@@ -1088,6 +1036,8 @@ router.patch('/posts/:id', async (req, res) => {
     if (scheduled_at !== undefined) posts[idx].scheduled_at = scheduled_at;
     if (platforms !== undefined) posts[idx].platforms = platforms;
     if (media_type !== undefined) posts[idx].media_type = media_type;
+    const reagendado = posts[idx].status === 'failed' && new Date(scheduled_at) > new Date();
+    if (reagendado) Object.assign(posts[idx], { status: 'scheduled', error_message: null });
     posts[idx].updated_at = new Date().toISOString();
 
     writeJson(POSTS_FILE, posts);
@@ -1099,6 +1049,7 @@ router.patch('/posts/:id', async (req, res) => {
       if (caption !== undefined) updateData.caption = caption;
       if (scheduled_at !== undefined) updateData.scheduled_at = scheduled_at;
       if (media_type !== undefined) updateData.media_type = media_type;
+      if (reagendado) Object.assign(updateData, { status: 'scheduled', error_message: null });
 
       if (isUuid) {
         await supabase.from('social_posts').update(updateData).eq('id', id);
@@ -1113,6 +1064,15 @@ router.patch('/posts/:id', async (req, res) => {
   }
 });
 
+function saudeDoToken(account) {
+  const expiresAt = account?.token_expires_at;
+  // Esta data era fixa no código antigo, não veio da Meta.
+  const fim = expiresAt === '2026-12-31T23:59:59Z' ? NaN : Date.parse(expiresAt);
+  if (Number.isNaN(fim)) return { status: 'unknown', daysRemaining: null, expiresAt: null };
+  const dias = Math.floor((fim - Date.now()) / (24 * 60 * 60 * 1000));
+  return { status: dias < 0 ? 'expired' : dias <= 7 ? 'expiring' : 'healthy', daysRemaining: Math.max(dias, 0), expiresAt };
+}
+
 // ─── 9.2 ANALYTICS DE CANAL & MELHOR REEL (Cut.Pro ChannelStats & Best) ─────
 router.get('/analytics', async (req, res) => {
   try {
@@ -1120,23 +1080,16 @@ router.get('/analytics', async (req, res) => {
     const published = posts.filter(p => p.status === 'published');
     const scheduled = posts.filter(p => p.status === 'scheduled');
 
-    let bestReel = null;
-    let maxViews = -1;
-    let totalViews = 0;
-    let totalLikes = 0;
-
-    published.forEach(p => {
-      const views = p.views_count || 1000;
-      totalViews += views;
-      totalLikes += (p.likes_count || 100);
-      if (views > maxViews) {
-        maxViews = views;
-        bestReel = p;
-      }
-    });
-
-    const avgViews = published.length > 0 ? Math.round(totalViews / published.length) : 0;
-    const engagementRate = totalViews > 0 ? ((totalLikes / totalViews) * 100).toFixed(1) : '4.8';
+    // Só entra na conta o que tem número real.
+    const comViews = published.filter(p => Number.isFinite(p.views_count));
+    const totalViews = comViews.length ? comViews.reduce((soma, p) => soma + p.views_count, 0) : null;
+    const bestReel = [...comViews].sort((a, b) => b.views_count - a.views_count)[0] || null;
+    const avgViews = comViews.length ? Math.round(totalViews / comViews.length) : null;
+    const comAmbos = comViews.filter(p => Number.isFinite(p.likes_count));
+    const viewsDeAmbos = comAmbos.reduce((soma, p) => soma + p.views_count, 0);
+    const engagementRate = viewsDeAmbos > 0
+      ? `${((comAmbos.reduce((soma, p) => soma + p.likes_count, 0) / viewsDeAmbos) * 100).toFixed(1)}%`
+      : null;
 
     const sortedScheduled = [...scheduled].sort((a, b) => new Date(a.scheduled_at) - new Date(b.scheduled_at));
     const nextReel = sortedScheduled[0] || null;
@@ -1146,14 +1099,14 @@ router.get('/analytics', async (req, res) => {
       analytics: {
         totalViews,
         avgViews,
-        engagementRate: `${engagementRate}%`,
+        engagementRate,
         publishedCount: published.length,
         scheduledCount: scheduled.length,
         bestReel: bestReel ? {
           id: bestReel.id,
           caption: bestReel.caption,
           thumbnail_url: bestReel.thumbnail_url,
-          views_count: bestReel.views_count || maxViews,
+          views_count: bestReel.views_count,
           likes_count: bestReel.likes_count,
           published_post_url: bestReel.published_post_url,
           published_at: bestReel.published_at
@@ -1166,11 +1119,7 @@ router.get('/analytics', async (req, res) => {
           scheduled_at: nextReel.scheduled_at,
           platforms: nextReel.platforms || ['instagram']
         } : null,
-        tokenHealth: {
-          status: 'healthy',
-          daysRemaining: 58,
-          expiresAt: '2026-12-31T23:59:59Z'
-        }
+        tokenHealth: saudeDoToken(readJson(ACCOUNTS_FILE, [])[0])
       }
     });
   } catch (error) {
@@ -1178,65 +1127,165 @@ router.get('/analytics', async (req, res) => {
   }
 });
 
-// ─── 10. BACKGROUND WORKER PARA PROCESSAR AGENDAMENTOS ──────────────────────
-export function initSocialCronWorker(io) {
-  setInterval(async () => {
+// ─── 10. PUBLICAÇÃO E AGENDAMENTOS ──────────────────────────────────────────
+const MAX_ATRASO_MS = 24 * 60 * 60 * 1000;
+const TRAVA_VELHA_MS = 10 * 60 * 1000; // bem acima do tempo máximo de uma publicação
+const VENCIDO = 'O horário passou há mais de 24 horas e o post não saiu sozinho. Publique agora ou reagende.';
+
+/** Erro cujo texto pode ir para a tela. */
+function falha(mensagem) {
+  return Object.assign(new Error(mensagem), { paraTela: true });
+}
+
+function motivoSimples(err) {
+  if (err.paraTela) return err.message;
+  if (err.response?.data?.error?.code === 190) return 'O acesso à conta expirou. Conecte o Instagram de novo.';
+  return err.response ? 'A Meta recusou a publicação.' : 'Não consegui falar com a Meta. Nada foi publicado.';
+}
+
+/** Sem service role, o banco só responde com a sessão de quem clicou. */
+function bancoDe(req) {
+  const token = req.headers.authorization?.replace(/^Bearer\s+/i, '');
+  return !hasServiceRoleKey && token && SUPABASE_ANON_KEY ? supabaseAs(token) : supabase;
+}
+
+const colunaDoId = (id) => (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id) ? 'id' : 'post_key');
+const lerPost = (id) => readJson(POSTS_FILE, []).find((p) => p.id === id);
+
+/** Relê o arquivo antes de gravar, para não desfazer o que mudou enquanto a Meta respondia. */
+function gravarPost(id, mudancas) {
+  const posts = readJson(POSTS_FILE, []);
+  const post = posts.find((p) => p.id === id);
+  if (!post) return null;
+  Object.assign(post, mudancas, { updated_at: new Date().toISOString() });
+  // Direto, sem writeJson: se não der para gravar, não pode publicar.
+  fs.writeFileSync(POSTS_FILE, JSON.stringify(posts, null, 2), 'utf8');
+  return post;
+}
+
+async function atualizarNoBanco(db, id, dados, seStatus) {
+  try {
+    let query = db.from('social_posts').update(dados).eq(colunaDoId(id), id);
+    if (seStatus) query = query.eq('status', seStatus);
+    const { error } = await query;
+    if (error) console.warn('[SocialAPI] Banco não atualizado:', error.message);
+  } catch (err) {
+    console.warn('[SocialAPI] Banco não atualizado:', err.message);
+  }
+}
+
+/** Arquivo exclusivo: vale entre cliques e entre processos na mesma máquina. */
+function travar(id) {
+  const arquivo = path.join(DATA_DIR, `.publicando-${String(id).replace(/[^a-zA-Z0-9_-]/g, '_')}`);
+  for (let tentativa = 0; tentativa < 2; tentativa++) {
     try {
-      const posts = readJson(POSTS_FILE, []);
-      const accounts = readJson(ACCOUNTS_FILE, []);
-      const now = new Date();
-      let hasChanges = false;
-
-      for (let i = 0; i < posts.length; i++) {
-        const post = posts[i];
-        if (post.status === 'scheduled' && post.scheduled_at) {
-          const scheduledDate = new Date(post.scheduled_at);
-          if (scheduledDate <= now) {
-            console.log(`[SocialCron] Publicando automaticamente post agendado ${post.id} (${post.caption?.substring(0, 30)}...)`);
-            const account = accounts.find(a => a.id === post.account_id) || accounts[0];
-
-            let metaResult = null;
-            if (post.media_urls?.[0] && post.media_urls[0].startsWith('http')) {
-              try {
-                metaResult = await publishReelToMeta(post, account);
-              } catch (pubErr) {
-                console.warn(`[SocialCron] Falha ao publicar na Meta:`, pubErr.message);
-              }
-            }
-
-            post.status = 'published';
-            post.published_at = now.toISOString();
-            post.published_post_url = metaResult?.published_post_url || post.published_post_url || `https://www.instagram.com/reel/${Math.random().toString(36).substring(2, 11)}/`;
-            hasChanges = true;
-
-            // Sincroniza cada post publicado no Supabase
-            try {
-              const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(post.id);
-              const updateData = {
-                status: 'published',
-                published_at: post.published_at,
-                published_post_url: post.published_post_url
-              };
-              if (isUuid) {
-                await supabase.from('social_posts').update(updateData).eq('id', post.id);
-              } else {
-                await supabase.from('social_posts').update(updateData).eq('post_key', post.id);
-              }
-            } catch (_) {}
-
-            if (io) {
-              io.emit('social_post_published', { post });
-            }
-          }
-        }
-      }
-
-      if (hasChanges) {
-        writeJson(POSTS_FILE, posts);
-      }
+      fs.closeSync(fs.openSync(arquivo, 'wx'));
+      return () => fs.rmSync(arquivo, { force: true });
     } catch (err) {
-      console.error('[SocialCron] Erro no worker de agendamento:', err.message);
+      if (err.code !== 'EEXIST') throw err;
+      const idade = Date.now() - (fs.statSync(arquivo, { throwIfNoEntry: false })?.mtimeMs ?? 0);
+      if (idade < TRAVA_VELHA_MS) return null;
+      fs.rmSync(arquivo, { force: true });
     }
+  }
+  return null;
+}
+
+/** Reserva o post no banco, para outra máquina não publicar o mesmo. */
+async function reservarNoBanco(db, id) {
+  const coluna = colunaDoId(id);
+  const { data: linhas, error } = await db.from('social_posts').select('status').eq(coluna, id);
+  if (error) return { code: 503, error: 'Não consegui conferir o post no banco. Tente de novo.' };
+  if (!linhas?.length) return {}; // só existe nesta máquina: a trava local basta
+
+  const { data: reservadas, error: erroReserva } = await db.from('social_posts')
+    .update({ status: 'publishing', updated_at: new Date().toISOString() })
+    .eq(coluna, id).in('status', ['scheduled', 'draft', 'failed']).select('status');
+  if (erroReserva || !reservadas?.length) {
+    return { code: 409, error: 'Este post já foi publicado ou está sendo publicado.', statusNoBanco: linhas[0].status };
+  }
+  return {};
+}
+
+async function publicarPost(id, { db = supabase, automatico = false } = {}) {
+  if (!lerPost(id)) return { code: 404, error: 'Post não encontrado.' };
+  const soltar = travar(id);
+  if (!soltar) return { code: 409, error: 'Este post já está sendo publicado.' };
+
+  try {
+    const post = lerPost(id);
+    if (!post) return { code: 404, error: 'Post não encontrado.' };
+    if (post.status === 'published') return { code: 409, error: 'Este post já foi publicado.', post };
+    if (post.status === 'publishing') return { code: 409, error: 'Este post já está sendo publicado.', post };
+    if (automatico && post.status !== 'scheduled') return { code: 409, error: 'Post não está agendado.', post };
+
+    const reserva = await reservarNoBanco(db, id);
+    if (reserva.error) {
+      if (reserva.statusNoBanco === 'published') gravarPost(id, { status: 'published' });
+      return { code: reserva.code, error: reserva.error, post };
+    }
+    gravarPost(id, { status: 'publishing', publishing_since: new Date().toISOString(), error_message: null });
+
+    let resultado;
+    try {
+      const accounts = readJson(ACCOUNTS_FILE, []);
+      // 'acc_quarkenergia_main' é o padrão da tela quando não há conta escolhida.
+      const account = accounts.find((a) => a.id === post.account_id)
+        || (!post.account_id || post.account_id === 'acc_quarkenergia_main' ? accounts[0] : null);
+      if (!account?.instagram_business_id) throw falha('A conta do Instagram deste post não está conectada.');
+      if (!/^https?:\/\//i.test(post.media_urls?.[0] || '')) throw falha('O post não tem um vídeo com endereço válido.');
+
+      const meta = await publishReelToMeta(post, account);
+      resultado = {
+        status: 'published',
+        published_at: new Date().toISOString(),
+        published_post_url: meta.published_post_url,
+        error_message: meta.published_post_url ? null : 'Publicado, mas a Meta não devolveu o link.'
+      };
+    } catch (err) {
+      console.warn(`[SocialAPI] Post ${id} não publicado:`, err.message);
+      resultado = { status: 'failed', error_message: motivoSimples(err) };
+    }
+
+    const salvo = gravarPost(id, resultado) || { ...post, ...resultado };
+    await atualizarNoBanco(db, id, resultado);
+    return resultado.status === 'failed' ? { code: 502, error: resultado.error_message, post: salvo } : { post: salvo };
+  } finally {
+    soltar();
+  }
+}
+
+/** Uma volta do agendador. */
+export async function processarAgendados(io, now = new Date()) {
+  for (const post of readJson(POSTS_FILE, [])) {
+    // Publicação interrompida (servidor caiu no meio): não repete sozinho.
+    if (post.status === 'publishing' && now - new Date(post.publishing_since || 0) > TRAVA_VELHA_MS) {
+      const mudancas = { status: 'failed', error_message: 'A publicação foi interrompida. Confira no Instagram antes de tentar de novo.' };
+      gravarPost(post.id, mudancas);
+      await atualizarNoBanco(supabase, post.id, mudancas, 'publishing');
+      continue;
+    }
+
+    if (post.status !== 'scheduled' || !post.scheduled_at) continue;
+    const atraso = now - new Date(post.scheduled_at);
+    if (!(atraso >= 0)) continue; // futuro ou data inválida
+
+    if (atraso > MAX_ATRASO_MS) {
+      const mudancas = { status: 'failed', error_message: VENCIDO };
+      gravarPost(post.id, mudancas);
+      await atualizarNoBanco(supabase, post.id, mudancas, 'scheduled');
+      continue;
+    }
+
+    console.log(`[SocialCron] Publicando post agendado ${post.id}`);
+    const { error, post: publicado } = await publicarPost(post.id, { automatico: true });
+    if (!error) io?.emit('social_post_published', { post: publicado });
+  }
+}
+
+export function initSocialCronWorker(io) {
+  setInterval(() => {
+    processarAgendados(io).catch((err) => console.error('[SocialCron] Erro no worker de agendamento:', err.message));
   }, 60 * 1000);
 }
 
