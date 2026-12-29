@@ -44,7 +44,8 @@ import {
 import toast from 'react-hot-toast';
 import { toLocalInput } from '../lib/format';
 import { motion, AnimatePresence } from 'framer-motion';
-import { addDaysIso, maceioDay, todayIso } from '../lib/dates';
+import { addDaysIso, maceioDay, todayIso, TZ } from '../lib/dates';
+import { ERRO_DATA_LOTE, horariosDoLote } from '../../backend/lote.js';
 
 // Exemplos de vídeos de engenharia e energia solar da Quark para teste instantâneo
 const SAMPLE_VIDEOS: BulkUploadItem[] = [
@@ -476,20 +477,23 @@ export const SocialStudio: React.FC = () => {
     }
   };
 
-  // Cálculo da data prevista para cada vídeo da lista de lote
-  const calculateSlotDate = (index: number) => {
-    const base = new Date(`${staggerStartDate}T00:00:00`);
-    const [hours, minutes] = staggerStartTime.split(':').map(Number);
-    base.setHours(hours || 18, minutes || 0, 0, 0);
-    const target = new Date(base.getTime() + index * staggerIntervalHours * 60 * 60 * 1000);
-    return target.toLocaleDateString('pt-BR', {
-      weekday: 'short',
-      day: '2-digit',
-      month: 'short',
-      hour: '2-digit',
-      minute: '2-digit'
-    });
-  };
+  // Prévia do lote: mesma função que o servidor usa para gravar
+  const slots = horariosDoLote(bulkVideos.length, {
+    interval_hours: staggerIntervalHours,
+    start_date: staggerStartDate,
+    time_of_day: staggerStartTime
+  });
+  const calculateSlotDate = (index: number) =>
+    slots
+      ? new Date(slots[index]).toLocaleDateString('pt-BR', {
+          timeZone: TZ,
+          weekday: 'short',
+          day: '2-digit',
+          month: 'short',
+          hour: '2-digit',
+          minute: '2-digit'
+        })
+      : '—';
 
   const filteredPosts = posts.filter(p => {
     if (statusFilter === 'all') return true;
@@ -1407,16 +1411,21 @@ export const SocialStudio: React.FC = () => {
                 </div>
 
                 <div className="pt-3 border-t border-white/10 flex items-center justify-between">
-                  <div className="text-xs text-zinc-400">
-                    Período: <strong className="text-white">{calculateSlotDate(0)}</strong> até{' '}
-                    <strong className="text-white">
-                      {calculateSlotDate(bulkVideos.length - 1)}
-                    </strong>
-                  </div>
+                  {slots ? (
+                    <div className="text-xs text-zinc-400">
+                      Período: <strong className="text-white">{calculateSlotDate(0)}</strong> até{' '}
+                      <strong className="text-white">
+                        {calculateSlotDate(bulkVideos.length - 1)}
+                      </strong>
+                    </div>
+                  ) : (
+                    <div role="alert" className="text-xs text-rose-400">{ERRO_DATA_LOTE}</div>
+                  )}
 
                   <button
                     onClick={handleScheduleBulk}
-                    className="px-6 py-2.5 rounded-xl text-xs font-bold bg-lime-500 hover:bg-lime-400 text-black shadow-lg shadow-lime-500/20 transition-all active:scale-95 flex items-center gap-2"
+                    disabled={!slots}
+                    className="disabled:opacity-40 disabled:pointer-events-none px-6 py-2.5 rounded-xl text-xs font-bold bg-lime-500 hover:bg-lime-400 text-black shadow-lg shadow-lime-500/20 transition-all active:scale-95 flex items-center gap-2"
                   >
                     <Check size={16} />
                     <span>Confirmar e Agendar Todos ({bulkVideos.length})</span>
