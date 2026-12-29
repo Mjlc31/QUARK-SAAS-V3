@@ -10,6 +10,7 @@ import { SignaturePad, type SignaturePadHandle } from "@/components/docs/signatu
 
 export interface PublicDocument {
   cancelled?: boolean;
+  superseded?: boolean;
   document?: { id: string; kind: DocKind; title: string; data: DocData; status: string; created_at: string; completed_at: string | null; hash: string };
   signer?: { role: string; name: string; cpf: string | null; signed_at: string | null; signed_name: string | null };
   signers?: SignerInfo[];
@@ -163,10 +164,12 @@ export default function PublicDocumentSign() {
             <X className="h-7 w-7" />
           </div>
           <h1 className="mt-5 font-display text-2xl font-semibold text-white">
-            {data?.cancelled ? "Este documento foi cancelado" : "Documento não encontrado"}
+            {data?.superseded ? "Há uma versão nova deste contrato" : data?.cancelled ? "Este documento foi cancelado" : "Documento não encontrado"}
           </h1>
           <p className="mt-2 text-zinc-400 text-sm">
-            {data?.cancelled
+            {data?.superseded
+              ? `Este link não vale mais. Peça o link atualizado à ${company}.`
+              : data?.cancelled
               ? `Fale com a ${company} para receber uma via atualizada.`
               : "Verifique se o link de assinatura foi digitado corretamente."}
           </p>
@@ -382,6 +385,7 @@ function SignSheet({
     try {
       // 1. Tenta via RPC Supabase com timeout
       let rpcSuccess = false;
+      let refused = "";
       try {
         const timeoutRpc = Promise.race([
           supabase.rpc("sign_public_document", {
@@ -397,8 +401,16 @@ function SignSheet({
         const { data: res, error: rpcError } = await timeoutRpc;
         if (!rpcError && res?.ok) {
           rpcSuccess = true;
+        } else if (!rpcError && res && !res.ok) {
+          refused = res.error || "Não foi possível assinar este documento.";
         }
       } catch {}
+
+      // O banco recusou (já assinado ou versão substituída): não tenta outro caminho.
+      if (refused) {
+        setError(refused);
+        return;
+      }
 
       if (rpcSuccess) {
         setBusy(false);

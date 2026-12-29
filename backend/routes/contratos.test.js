@@ -135,6 +135,67 @@ test('blocos: texto da versão com numeração das listas e negrito, igual ao Wo
     assert.equal((await call('GET', '/nao-existe/blocos')).status, 404);
   }));
 
+const gerarDuas = async (call) => {
+  const a = (await call('POST', '/p1/gerar', { dados: yulia })).body.contrato;
+  const b = (await call('POST', '/p1/gerar', { dados: yulia })).body.contrato;
+  return [a.id, b.id];
+};
+
+test('envio: versão antiga não vai para assinatura; só a mais nova', () =>
+  withApp({ proposals: [PROPOSTA] }, async (call, fake) => {
+    const [v1, v2] = await gerarDuas(call);
+    const velho = await call('POST', `/${v1}/enviar-assinatura`);
+    assert.equal(velho.status, 409);
+    assert.match(velho.body.error, /versão mais nova/);
+    assert.equal((fake.tables.documents || []).length, 0);
+    assert.equal((await call('POST', `/${v2}/enviar-assinatura`)).status, 200);
+  }));
+
+test('envio: dois cliques ao mesmo tempo criam um documento só', () =>
+  withApp({ proposals: [PROPOSTA] }, async (call, fake) => {
+    const id = (await call('POST', '/p1/gerar', { dados: yulia })).body.contrato.id;
+    const r = await Promise.all([call('POST', `/${id}/enviar-assinatura`), call('POST', `/${id}/enviar-assinatura`)]);
+    assert.deepEqual(r.map((x) => x.status).sort(), [200, 409]);
+    assert.equal(fake.tables.documents.length, 1);
+    assert.equal(fake.tables.document_signers.length, 2);
+  }));
+
+test('envio interrompido: a reserva sem documento só é retomada depois de 2 minutos', () =>
+  withApp({ proposals: [PROPOSTA] }, async (call, fake) => {
+    const id = (await call('POST', '/p1/gerar', { dados: yulia })).body.contrato.id;
+    const row = fake.tables.generated_contracts[0];
+    Object.assign(row, { status: 'enviado_assinatura', updated_at: new Date().toISOString() });
+    assert.equal((await call('POST', `/${id}/enviar-assinatura`)).status, 409);
+    row.updated_at = new Date(Date.now() - 3 * 60_000).toISOString();
+    assert.equal((await call('POST', `/${id}/enviar-assinatura`)).status, 200);
+  }));
+
+test('envio que falha no meio libera a versão para tentar de novo', () =>
+  withApp({ proposals: [PROPOSTA] }, async (call, fake) => {
+    const id = (await call('POST', '/p1/gerar', { dados: yulia })).body.contrato.id;
+    fake.files.clear(); // o download do .docx falha
+    assert.equal((await call('POST', `/${id}/enviar-assinatura`)).status, 500);
+    assert.equal(fake.tables.generated_contracts[0].status, 'gerado');
+  }));
+
+test('contrato assinado em qualquer versão: não gera nem envia outra', () =>
+  withApp({ proposals: [PROPOSTA] }, async (call, fake) => {
+    const [, v2] = await gerarDuas(call);
+    fake.tables.generated_contracts[0].status = 'assinado';
+    assert.equal((await call('POST', '/p1/gerar', { dados: yulia })).status, 409);
+    assert.equal((await call('POST', `/${v2}/enviar-assinatura`)).status, 409);
+    assert.equal(fake.tables.generated_contracts.length, 2);
+  }));
+
+test('preview-dados: os dados para envio são da versão gerada, não de um rascunho mais novo', () =>
+  withApp({ proposals: [PROPOSTA] }, async (call, fake) => {
+    const id = (await call('POST', '/p1/gerar', { dados: yulia })).body.contrato.id;
+    fake.tables.generated_contracts.unshift({ id: 'rascunho', proposal_id: 'p1', version: 2, status: 'rascunho', input_snapshot: { ...yulia, valor_total: 99999 } });
+    const r = await call('GET', '/p1/preview-dados');
+    assert.equal(r.body.salvo.id, id);
+    assert.equal(r.body.salvo.dados.valor_total, yulia.valor_total);
+  }));
+
 test('função serverless: sem JWT → 401 antes de tocar no banco', async () => {
   const server = createApp().listen(0, '127.0.0.1');
   await new Promise((r) => server.once('listening', r));

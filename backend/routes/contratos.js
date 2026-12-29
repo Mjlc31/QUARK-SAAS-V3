@@ -13,7 +13,11 @@ const DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingm
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // Cliente em qualquer fase do CRM pode ter contrato (issue #26): proposta não aprovada só gera aviso.
 const AVISO_NAO_APROVADA = 'proposta ainda não aprovada: confira valores e equipamentos antes de enviar ao cliente';
-const VERSAO_COLS = 'id, proposal_id, version, status, warnings, docx_path, pdf_path, document_id, created_by, created_at';
+// Envio interrompido no meio (função caiu): a reserva sem documento pode ser retomada depois disto.
+const ENVIO_PARADO_MS = 2 * 60_000;
+const VERSAO_COLS = 'id, proposal_id, version, status, warnings, docx_path, pdf_path, document_id, created_by, created_at, ' +
+  // o resumo da confirmação de envio sai da própria versão, nunca de um rascunho mais novo
+  'cliente:fields->>cliente_nome, doc:fields->>cliente_doc, kwp:fields->>potencia_kwp, valor:input_snapshot->>valor_total';
 
 class HttpError extends Error {
   constructor(status, msg) { super(msg); this.status = status; }
@@ -75,6 +79,13 @@ export function createContratosRouter({ db = (req) => supabaseAs(tokenOf(req)), 
       const { data } = await sb.from('generated_contracts').select('input_snapshot').eq('id', versoes[0].id).single();
       anterior = data?.input_snapshot ?? null;
     }
+    // Dados da versão que pode ser enviada: a mais nova que terminou de ser gerada (rascunho não conta)
+    const vigente = versoes.find((v) => v.status !== 'rascunho');
+    let salvo = null;
+    if (vigente) {
+      const { data } = await sb.from('generated_contracts').select('input_snapshot').eq('id', vigente.id).single();
+      salvo = data?.input_snapshot ? { id: vigente.id, dados: data.input_snapshot } : null;
+    }
     const dados = mapearPropostaParaContrato(proposta, { oportunidade, anterior });
     let campos = null, avisos = [], pendencias = [];
     try {
@@ -88,7 +99,7 @@ export function createContratosRouter({ db = (req) => supabaseAs(tokenOf(req)), 
       avisos.push(`potência da proposta ${proposta.power_kwp} kWp ≠ módulos × Wp (${kwpCalc.toFixed(2)} kWp)`);
     }
     if (proposta.status !== 'aceita') avisos.push(AVISO_NAO_APROVADA);
-    res.json({ success: true, dados, campos, avisos, pendencias, versoes, fornecedores, proposta: { id: proposta.id, number: proposta.number, final_price: proposta.final_price } });
+    res.json({ success: true, dados, campos, avisos, pendencias, versoes, salvo, fornecedores, proposta: { id: proposta.id, number: proposta.number, final_price: proposta.final_price } });
   }));
 
   // Prévia dos campos (cláusula 3.1, kWp, extenso) para os dados que estão no modal. 422 se inválidos.
@@ -108,6 +119,10 @@ export function createContratosRouter({ db = (req) => supabaseAs(tokenOf(req)), 
     if (proposta.status !== 'aceita') avisos.push(AVISO_NAO_APROVADA);
     if (Math.abs(Number(dados.valor_total) - Number(proposta.final_price)) > 0.009) {
       avisos.push(`valor do contrato difere do valor aprovado na proposta (R$ ${Number(proposta.final_price).toLocaleString('pt-BR', { minimumFractionDigits: 2 })})`);
+    }
+
+    if ((await listarVersoes(sb, proposta.id)).some((v) => v.status === 'assinado')) {
+      throw new HttpError(409, 'Este contrato já foi assinado e não pode ser alterado');
     }
 
     // 1) registra como rascunho: o banco atribui a versão (trigger) e o snapshot fica imutável
@@ -166,39 +181,57 @@ export function createContratosRouter({ db = (req) => supabaseAs(tokenOf(req)), 
   // Liga a versão ao módulo de assinatura existente (documents + document_signers).
   router.post('/:id/enviar-assinatura', handle(async (req, res) => {
     const sb = db(req);
-    const { data: row, error } = await sb.from('generated_contracts').select('id, proposal_id, opportunity_id, version, status, input_snapshot, fields, docx_path').eq('id', req.params.id).maybeSingle();
+    const { data: row, error } = await sb.from('generated_contracts').select('id, proposal_id, opportunity_id, version, status, input_snapshot, fields, docx_path, document_id, updated_at').eq('id', req.params.id).maybeSingle();
     if (error) throw error;
     if (!row) throw new HttpError(404, 'Contrato não encontrado');
-    if (row.status !== 'gerado') throw new HttpError(409, row.status === 'rascunho' ? 'Esta versão não terminou de ser gerada' : 'Esta versão já foi enviada para assinatura');
+    const parado = row.status === 'enviado_assinatura' && !row.document_id && Date.now() - Date.parse(row.updated_at) > ENVIO_PARADO_MS;
+    if (row.status !== 'gerado' && !parado) throw new HttpError(409, row.status === 'rascunho' ? 'Esta versão não terminou de ser gerada' : 'Esta versão já foi enviada para assinatura');
+    const versoes = await listarVersoes(sb, row.proposal_id);
+    if (versoes.some((v) => v.status === 'assinado')) throw new HttpError(409, 'Este contrato já foi assinado');
+    if (versoes.some((v) => v.version > row.version && v.status !== 'rascunho')) throw new HttpError(409, 'Há uma versão mais nova deste contrato: envie a mais nova');
 
-    const { data: proposta } = await sb.from('proposals').select('id, lead_id, phone, email').eq('id', row.proposal_id).maybeSingle();
-    const file = await sb.storage.from(BUCKET).download(row.docx_path);
-    if (file.error) throw file.error;
-    const texto = estrutura(Buffer.from(await file.data.arrayBuffer()));
-    const data = paraDocumentoAssinatura({
-      dados: row.input_snapshot, campos: row.fields, paragrafos: texto,
-      telefone: proposta?.phone || '', email: proposta?.email || '', contratoId: row.id, versao: row.version,
-    });
-    const kwp = row.fields.potencia_kwp;
-    const userId = req.auth?.user?.id;
+    // Trava de envio duplo: só quem conseguir passar a versão para "enviado" segue. O UPDATE com
+    // condição é atômico no banco, então dois cliques geram um documento só.
+    let reserva = sb.from('generated_contracts').update({ status: 'enviado_assinatura' }).eq('id', row.id).eq('status', row.status);
+    if (parado) reserva = reserva.is('document_id', null).eq('updated_at', row.updated_at);
+    const { data: reservada, error: resErr } = await reserva.select('id').maybeSingle();
+    if (resErr) throw resErr;
+    if (!reservada) throw new HttpError(409, 'Esta versão já está sendo enviada');
 
-    const { data: doc, error: docErr } = await sb.from('documents').insert({
-      kind: 'contrato', title: `Contrato — ${row.fields.cliente_nome} · ${kwp} kWp (v${row.version})`,
-      lead_id: proposta?.lead_id || null, opportunity_id: row.opportunity_id, data, status: 'enviado', user_id: userId, created_by: userId,
-    }).select('id').single();
-    if (docErr) throw docErr;
+    try {
+      const { data: proposta } = await sb.from('proposals').select('id, lead_id, phone, email').eq('id', row.proposal_id).maybeSingle();
+      const file = await sb.storage.from(BUCKET).download(row.docx_path);
+      if (file.error) throw file.error;
+      const texto = estrutura(Buffer.from(await file.data.arrayBuffer()));
+      const data = paraDocumentoAssinatura({
+        dados: row.input_snapshot, campos: row.fields, paragrafos: texto,
+        telefone: proposta?.phone || '', email: proposta?.email || '', contratoId: row.id, versao: row.version,
+      });
+      const kwp = row.fields.potencia_kwp;
+      const userId = req.auth?.user?.id;
 
-    const { data: signers, error: sgErr } = await sb.from('document_signers').insert([
-      { document_id: doc.id, role: 'contratada', name: `${data.contractor.repName} (${data.contractor.name})`, cpf: data.contractor.repDoc, position: 0,
-        signed_at: new Date().toISOString(), signature: data.contractorSignature, signed_name: data.contractor.repName },
-      { document_id: doc.id, role: 'contratante', name: data.client.name, cpf: data.client.doc, phone: data.client.phone || null, email: data.client.email || null, position: 1 },
-    ]).select('role, token');
-    if (sgErr) throw sgErr;
+      const { data: doc, error: docErr } = await sb.from('documents').insert({
+        kind: 'contrato', title: `Contrato — ${row.fields.cliente_nome} · ${kwp} kWp (v${row.version})`,
+        lead_id: proposta?.lead_id || null, opportunity_id: row.opportunity_id, data, status: 'enviado', user_id: userId, created_by: userId,
+      }).select('id').single();
+      if (docErr) throw docErr;
 
-    const { error: updErr } = await sb.from('generated_contracts').update({ status: 'enviado_assinatura', document_id: doc.id }).eq('id', row.id);
-    if (updErr) throw updErr;
-    const token = signers.find((s) => s.role === 'contratante')?.token;
-    res.json({ success: true, document_id: doc.id, sign_token: token });
+      const { data: signers, error: sgErr } = await sb.from('document_signers').insert([
+        { document_id: doc.id, role: 'contratada', name: `${data.contractor.repName} (${data.contractor.name})`, cpf: data.contractor.repDoc, position: 0,
+          signed_at: new Date().toISOString(), signature: data.contractorSignature, signed_name: data.contractor.repName },
+        { document_id: doc.id, role: 'contratante', name: data.client.name, cpf: data.client.doc, phone: data.client.phone || null, email: data.client.email || null, position: 1 },
+      ]).select('role, token');
+      if (sgErr) throw sgErr;
+
+      const { error: updErr } = await sb.from('generated_contracts').update({ status: 'enviado_assinatura', document_id: doc.id }).eq('id', row.id);
+      if (updErr) throw updErr;
+      const token = signers.find((s) => s.role === 'contratante')?.token;
+      res.json({ success: true, document_id: doc.id, sign_token: token });
+    } catch (e) {
+      // Falhou antes de concluir: libera a versão para tentar de novo.
+      await sb.from('generated_contracts').update({ status: 'gerado' }).eq('id', row.id).is('document_id', null);
+      throw e;
+    }
   }));
 
   return router;

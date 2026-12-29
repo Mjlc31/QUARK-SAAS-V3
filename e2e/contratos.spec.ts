@@ -91,6 +91,7 @@ test("proposta aprovada → modal → editar pagamento → gerar → baixar → 
 
   // Envia para assinatura (módulo existente)
   await page.getByRole("button", { name: "Enviar para assinatura" }).click();
+  await page.getByTestId("confirmar-envio").click();
   await expect(page.getByTestId("link-assinatura")).toContainText("/assinar/tok-");
   await expect(page.getByTestId("versao").first()).toContainText("Aguardando assinatura");
   expect(fake.tables.documents).toHaveLength(1);

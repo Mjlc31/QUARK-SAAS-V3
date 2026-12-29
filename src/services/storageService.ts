@@ -251,6 +251,13 @@ export const storageService = {
     }
   },
 
+  /** Só o banco: sem cópia do navegador, sem exemplo e sem gravar nada. Erro sobe para a tela. */
+  getLeadsStrict: async (): Promise<Lead[]> => {
+    const { data, error } = await withTimeout(supabase.from('leads').select('*').is('deleted_at', null) as any) as any;
+    if (error) throw error;
+    return (data || []).map((row: any) => (row.data && typeof row.data === 'object' ? { ...row.data, id: row.id } : row)) as Lead[];
+  },
+
   syncLead: async (lead: Lead): Promise<{ success: boolean; error?: any }> => {
     // 1. Salva localmente SEMPRE (cache first)
     try {

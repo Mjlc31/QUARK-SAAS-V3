@@ -572,16 +572,9 @@ const handlePublicDocument = async (req, res) => {
       } catch (e) {}
 
       // Retorna os dados do documento para exibição inicial
-      const { data: doc } = await sb.rpc('get_public_document', { p_token: token });
+      const { data: doc, error: viewErr } = await sb.rpc('get_public_document', { p_token: token });
+      if (viewErr) return res.status(503).json({ ok: false, error: 'Não foi possível abrir o documento. Tente novamente.' });
       if (doc) return res.json(doc);
-
-      const { data: signer } = await sb
-        .from('document_signers')
-        .select('id, role, name, cpf, signed_at, signed_name, document:documents(id, kind, title, data, status, created_at, completed_at, hash)')
-        .eq('token', token)
-        .maybeSingle();
-
-      if (signer && signer.document) return res.json({ document: signer.document, signer });
       return res.status(404).json({ ok: false, error: 'Documento não encontrado' });
     }
 
@@ -606,48 +599,20 @@ const handlePublicDocument = async (req, res) => {
         p_ua: userAgent,
       });
 
-      if (!signErr && signData?.ok) {
-        return res.json({ ok: true, completed: !!signData.completed, document_id: signData.document_id, data: signData });
+      // Sem resposta do banco, não grava direto: a regra de versão vive na função.
+      if (signErr || !signData) {
+        return res.status(503).json({ ok: false, error: 'Não foi possível registrar a assinatura. Tente novamente.' });
       }
-
-      // Fallback seguro: atualiza apenas se ainda não foi assinado
-      const { data: updatedSigner, error: fallbackErr } = await sb
-        .from('document_signers')
-        .update({
-          signed_at: new Date().toISOString(),
-          signed_name: cleanName,
-          signature: cleanSignature,
-          ip: clientIp,
-          user_agent: userAgent,
-        })
-        .eq('token', token)
-        .is('signed_at', null)
-        .select('id')
-        .maybeSingle();
-
-      if (fallbackErr || !updatedSigner) {
-        return res.status(400).json({ ok: false, error: fallbackErr?.message || 'Documento inválido ou já assinado.' });
+      if (!signData.ok) {
+        return res.status(400).json({ ok: false, error: signData.error });
       }
-
-      return res.json({ ok: true, completed: true });
+      return res.json({ ok: true, completed: !!signData.completed, document_id: signData.document_id, data: signData });
     }
 
     // 3. Consulta / Obter documento (Default ou GET)
     const { data: doc, error } = await sb.rpc('get_public_document', { p_token: token });
-    if (!error && doc) {
-      return res.json(doc);
-    }
-
-    const { data: signer } = await sb
-      .from('document_signers')
-      .select('id, role, name, cpf, signed_at, signed_name, document:documents(id, kind, title, data, status, created_at, completed_at, hash)')
-      .eq('token', token)
-      .maybeSingle();
-
-    if (signer && signer.document) {
-      return res.json({ document: signer.document, signer });
-    }
-
+    if (error) return res.status(503).json({ ok: false, error: 'Não foi possível abrir o documento. Tente novamente.' });
+    if (doc) return res.json(doc);
     return res.status(404).json({ ok: false, error: 'Documento não encontrado' });
   } catch (error) {
     console.error('[API Documentos] Erro:', error);

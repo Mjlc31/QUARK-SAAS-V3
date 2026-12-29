@@ -1,8 +1,13 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, ChevronDown, Copy, Download, FileSignature, MessageCircle, Plus, Send, Trash2 } from "lucide-react";
 import { toast } from "react-hot-toast";
 import { Badge, Button, Field, Input, Modal, MoneyInput, NumberInput, Segmented, Select, Skeleton, Switch, Textarea, cx } from "@/components/ui";
 import { digits, formatCep, formatDoc, isValidDoc } from "@/lib/br";
+import { api } from "@/components/contracts/api";
+import { LoadError, sessaoExpirada } from "@/components/contracts/LoadError";
+import { SendContractDialog } from "@/components/contracts/SendContractDialog";
+import { resumirVersoes } from "@/lib/contractVersions";
+import { lerRascunho, limparRascunho, salvarRascunho } from "@/lib/contractDraft";
 
 /* ------------------------------------------------------------------ tipos (espelham backend/contratos/README.md) */
 
@@ -24,8 +29,10 @@ export interface ContractInput {
   data_assinatura: string;
 }
 export type ContractStatus = "rascunho" | "gerado" | "enviado_assinatura" | "assinado";
-interface Version { id: string; version: number; status: ContractStatus; warnings: string[]; pdf_path: string | null; docx_path: string | null; created_at: string }
+interface Version { id: string; version: number; status: ContractStatus; document_id: string | null; warnings: string[]; pdf_path: string | null; docx_path: string | null; created_at: string }
 interface Preview { campos: Record<string, string | boolean> | null; avisos: string[]; erro?: string }
+
+export { api };
 
 export const STATUS: Record<ContractStatus, { label: string; cls: string }> = {
   rascunho: { label: "Rascunho", cls: "bg-zinc-800 text-zinc-300 ring-white/10" },
@@ -37,14 +44,6 @@ const PAYMENT_LABEL: Record<PaymentType, string> = {
   pix: "PIX", transferencia: "Transferência", cartao: "Cartão de crédito", boleto: "Boleto", financiamento: "Financiamento", texto: "Texto livre",
 };
 const brl = (v: number) => v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
-
-export async function api<T>(path: string, init?: RequestInit): Promise<T> {
-  // Mesma origem: função serverless em produção (api/contratos.js), proxy do Vite para o Express em dev.
-  const res = await fetch(`/api/contratos${path}`, { ...init, headers: { "content-type": "application/json", ...init?.headers } });
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw Object.assign(new Error(body.error || `Erro ${res.status}`), { status: res.status });
-  return body as T;
-}
 
 export async function download(id: string, formato: "docx" | "pdf") {
   try {
@@ -63,7 +62,15 @@ export function GenerateContractModal({ proposalId, open, onClose, onChanged }: 
   const [dados, setDados] = useState<ContractInput | null>(null);
   const [versoes, setVersoes] = useState<Version[]>([]);
   const [fornecedores, setFornecedores] = useState<string[]>([]);
-  const [loadError, setLoadError] = useState("");
+  const [loadError, setLoadError] = useState<Error | null>(null);
+  const [tentativa, setTentativa] = useState(0);
+  const [apiError, setApiError] = useState<Error | null>(null);
+  // Última cópia igual ao que está salvo: diferença = alteração não salva
+  const [base, setBase] = useState("");
+  const [salvo, setSalvo] = useState<{ id: string; dados: ContractInput } | null>(null);
+  const [confirmando, setConfirmando] = useState<"descartar" | "nova-versao" | null>(null);
+  const [envio, setEnvio] = useState<Version | null>(null);
+  const corpo = useRef<HTMLDivElement>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [generating, setGenerating] = useState(false);
   const [lastWarnings, setLastWarnings] = useState<string[]>([]);
@@ -72,20 +79,43 @@ export function GenerateContractModal({ proposalId, open, onClose, onChanged }: 
 
   useEffect(() => {
     if (!open) return;
-    setLoadError("");
+    setLoadError(null);
     setSignLink("");
-    api<{ dados: ContractInput; versoes: Version[]; fornecedores?: string[]; avisos?: string[] }>(`/${proposalId}/preview-dados`)
-      .then((r) => { setDados(r.dados); setVersoes(r.versoes); setFornecedores(r.fornecedores ?? []); setAvisosProposta((r.avisos ?? []).filter((a) => a.startsWith("proposta ainda não aprovada"))); })
-      .catch((e) => setLoadError(e.message));
-  }, [open, proposalId]);
+    api<{ dados: ContractInput; salvo?: { id: string; dados: ContractInput } | null; versoes: Version[]; fornecedores?: string[]; avisos?: string[] }>(`/${proposalId}/preview-dados`)
+      .then((r) => {
+        const rascunho = lerRascunho<ContractInput>(proposalId);
+        setBase(JSON.stringify(r.dados));
+        setDados(rascunho ?? r.dados);
+        if (rascunho) toast.success("Recuperamos o que você tinha digitado");
+        setSalvo(r.salvo ?? null);
+        setVersoes(r.versoes);
+        setFornecedores(r.fornecedores ?? []);
+        setAvisosProposta((r.avisos ?? []).filter((a) => a.startsWith("proposta ainda não aprovada")));
+      })
+      .catch((e) => setLoadError(e));
+  }, [open, proposalId, tentativa]);
+
+  const dirty = Boolean(dados && base && JSON.stringify(dados) !== base);
+  // Sobrevive à sessão expirada: a tela de login desmonta o modal
+  useEffect(() => {
+    if (!dados || !base) return;
+    if (dirty) salvarRascunho(proposalId, dados);
+    else limparRascunho();
+  }, [dados, base, dirty, proposalId]);
+
+  const fechar = () => { limparRascunho(); onClose(); };
+  const pedirFechar = () => (dirty ? setConfirmando("descartar") : fechar());
 
   // Prévia da cláusula 3.1 e validação completa pelo próprio gerador (sem duplicar regra no frontend)
   useEffect(() => {
     if (!dados) return;
     const t = setTimeout(() => {
       api<Preview>(`/${proposalId}/previa`, { method: "POST", body: JSON.stringify({ dados }) })
-        .then((r) => setPreview({ campos: r.campos, avisos: r.avisos }))
-        .catch((e) => setPreview({ campos: null, avisos: [], erro: e.message }));
+        .then((r) => { setPreview({ campos: r.campos, avisos: r.avisos }); setApiError(null); })
+        .catch((e) => {
+          if (sessaoExpirada(e) || e.status === 403) setApiError(e);
+          setPreview({ campos: null, avisos: [], erro: sessaoExpirada(e) ? "Sessão expirada" : e.message });
+        });
     }, 400);
     return () => clearTimeout(t);
   }, [dados, proposalId]);
@@ -105,51 +135,62 @@ export function GenerateContractModal({ proposalId, open, onClose, onChanged }: 
   const somaOk = hasFreeText || Math.abs(soma - (dados?.valor_total || 0)) < 0.01;
   const canGenerate = Boolean(dados && somaOk && !docInvalid && (!isPf || dados.cliente.genero) && preview?.campos && !preview.erro);
 
+  const { assinada, enviavel } = versoes.length ? resumirVersoes(versoes) : { assinada: null, enviavel: null };
+  const linkAtivo = versoes.some((v) => v.status === "enviado_assinatura" && v.document_id);
+  const pedirGerar = () => (linkAtivo ? setConfirmando("nova-versao") : gerar());
+
   async function gerar() {
-    if (!dados) return;
+    if (!dados || generating) return;
+    setConfirmando(null);
+    setApiError(null);
     setGenerating(true);
     try {
       const r = await api<{ contrato: Version; avisos: string[] }>(`/${proposalId}/gerar`, { method: "POST", body: JSON.stringify({ dados }) });
       setVersoes((v) => [r.contrato, ...v]);
       setLastWarnings(r.avisos);
+      setSignLink("");
+      setBase(JSON.stringify(dados));
+      setSalvo({ id: r.contrato.id, dados });
       toast.success(`Contrato v${r.contrato.version} gerado`);
       onChanged?.();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Não foi possível gerar o contrato");
+      if (sessaoExpirada(e as Error)) setApiError(e as Error);
+      else toast.error(e instanceof Error ? e.message : "Não foi possível gerar o contrato");
     } finally {
       setGenerating(false);
     }
   }
 
-  async function enviarAssinatura(v: Version) {
-    try {
-      const r = await api<{ sign_token: string }>(`/${v.id}/enviar-assinatura`, { method: "POST" });
-      setVersoes((list) => list.map((x) => (x.id === v.id ? { ...x, status: "enviado_assinatura" } : x)));
-      setSignLink(`${window.location.origin}/assinar/${r.sign_token}`);
-      toast.success("Enviado para assinatura");
-      onChanged?.();
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Falha ao enviar para assinatura");
-    }
+  function enviado(v: Version, token: string) {
+    setEnvio(null);
+    setVersoes((list) => list.map((x) => (x.id === v.id ? { ...x, status: "enviado_assinatura", document_id: x.document_id ?? "enviado" } : x)));
+    setSignLink(`${window.location.origin}/assinar/${token}`);
+    toast.success("Enviado para assinatura");
+    onChanged?.();
   }
 
   return (
+    <>
     <Modal
       open={open}
-      onClose={onClose}
+      onClose={pedirFechar}
       size="lg"
       title={versoes.length ? `Editar contrato · v${versoes[0].version}` : "Gerar contrato"}
       subtitle={versoes.length ? "Os dados abaixo são os da última versão. Ao salvar, o contrato anterior fica no histórico." : "Dados puxados da proposta aprovada. Confira, ajuste se precisar e gere."}
       footer={
         <>
-          <Button variant="secondary" onClick={onClose}>Fechar</Button>
-          <Button onClick={gerar} loading={generating} disabled={!canGenerate} data-testid="gerar-contrato">
+          <Button variant="secondary" className="max-sm:h-11" onClick={pedirFechar}>Fechar</Button>
+          <Button className="max-sm:h-11" onClick={pedirGerar} loading={generating} disabled={!canGenerate || Boolean(assinada)} data-testid="gerar-contrato">
             <FileSignature className="h-4 w-4" /> {versoes.length ? `Salvar alterações (v${versoes[0].version + 1})` : "Gerar contrato"}
           </Button>
         </>
       }
     >
-      {loadError && <Alert>{loadError}</Alert>}
+      <div ref={corpo} className="max-sm:[&_button:not([role=switch])]:min-h-11 max-sm:[&_button[aria-label]]:min-w-11">
+      {loadError && <LoadError error={loadError} onRetry={() => setTentativa((n) => n + 1)} />}
+      {apiError && <div className="sticky top-0 z-10 mb-4 rounded-xl bg-zinc-900"><LoadError error={apiError} /></div>}
+      {assinada && <p className="mb-4 rounded-xl bg-emerald-500/10 px-3 py-2 text-sm text-emerald-200">A versão {assinada.version} já foi assinada: o contrato não pode mais ser alterado.</p>}
+      {linkAtivo && !assinada && <p className="mb-4 flex gap-2 rounded-xl bg-amber-500/10 px-3 py-2 text-sm text-amber-200"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />Este contrato já foi enviado. Ao salvar uma nova versão, o link atual é cancelado.</p>}
       {avisosProposta.map((a) => <p key={a} className="mb-4 flex gap-2 rounded-xl bg-amber-500/10 px-3 py-2 text-sm text-amber-200 ring-1 ring-amber-400/20"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />{a.charAt(0).toUpperCase() + a.slice(1)}.</p>)}
       {!dados && !loadError && <div className="space-y-3"><Skeleton className="h-10" /><Skeleton className="h-40" /><Skeleton className="h-24" /></div>}
       {dados && (
@@ -297,14 +338,45 @@ export function GenerateContractModal({ proposalId, open, onClose, onChanged }: 
                   <span className="flex-1 text-xs text-zinc-500">{new Date(v.created_at).toLocaleString("pt-BR")}</span>
                   <Button size="sm" variant="secondary" disabled={!v.docx_path} onClick={() => download(v.id, "docx")}><Download className="h-4 w-4" /> DOCX</Button>
                   {v.pdf_path && <Button size="sm" variant="secondary" onClick={() => download(v.id, "pdf")}><Download className="h-4 w-4" /> PDF</Button>}
-                  {v.status === "gerado" && <Button size="sm" onClick={() => enviarAssinatura(v)}><Send className="h-4 w-4" /> Enviar para assinatura</Button>}
+                  {v.id === enviavel?.id && <Button size="sm" onClick={() => setEnvio(v)}><Send className="h-4 w-4" /> Enviar para assinatura</Button>}
                 </div>
               ))}
             </div>
           )}
         </div>
       )}
+      </div>
     </Modal>
+    {confirmando === "descartar" && (
+      <Modal open onClose={() => setConfirmando(null)} title="Descartar alterações?" footer={<>
+        <Button variant="secondary" className="max-sm:h-11" onClick={() => setConfirmando(null)}>Continuar editando</Button>
+        <Button variant="danger" className="max-sm:h-11" onClick={fechar}>Descartar</Button>
+      </>}>
+        <p className="text-sm text-zinc-300">O que você digitou e não salvou será perdido.</p>
+      </Modal>
+    )}
+    {confirmando === "nova-versao" && (
+      <Modal open onClose={() => setConfirmando(null)} title="Cancelar o link enviado?" footer={<>
+        <Button variant="secondary" className="max-sm:h-11" onClick={() => setConfirmando(null)}>Voltar</Button>
+        <Button className="max-sm:h-11" onClick={gerar} data-testid="confirmar-nova-versao">Gerar v{versoes[0].version + 1}</Button>
+      </>}>
+        <p className="text-sm text-zinc-300">O link que o cliente recebeu deixa de valer. Depois de gerar, envie a versão nova.</p>
+      </Modal>
+    )}
+    {envio && salvo?.id === envio.id && (
+      <SendContractDialog
+        contrato={{
+          id: envio.id, version: envio.version, cliente: salvo.dados.cliente.nome, documento: salvo.dados.cliente.documento, valor: salvo.dados.valor_total,
+          kwp: (((salvo.dados.sistema.qtd_modulos || 0) * (salvo.dados.sistema.potencia_modulo_wp || 0)) / 1000).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+        }}
+        aprovada={avisosProposta.length === 0}
+        alteracoesPendentes={dirty}
+        onClose={() => setEnvio(null)}
+        onReview={() => setEnvio(null)}
+        onSent={(token) => enviado(envio, token)}
+      />
+    )}
+    </>
   );
 }
 

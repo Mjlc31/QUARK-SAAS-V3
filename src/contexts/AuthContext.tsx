@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
 import { User, ApiResult } from '../types';
 import { finalKey, finalUrl, refreshSessionSingleFlight, supabase } from '../lib/supabaseClient';
+import { limparRascunho } from '../lib/contractDraft';
 import { dropLiveCache } from '../lib/live';
 
 // Cópias antigas com dados de clientes (CRM e financeiro): saem na abertura do app e ao sair da conta.
@@ -301,6 +302,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   const logout = async () => {
     localStorage.removeItem('quark_offline_user');
     dropOldCopies();
+    limparRascunho();
     await supabase.auth.signOut();
     setUser(null);
     setIsRecoveryMode(false);
